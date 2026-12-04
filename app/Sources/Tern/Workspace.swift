@@ -117,6 +117,9 @@ struct Tab: Codable, Identifiable, Equatable {
     /// The lowest number free in its folder when it opened, kept for life: "Shell 3" while
     /// another tab there is unnamed too.
     var number: Int?
+    /// Muted with Mute Tab: it still shows its state in the sidebar, but posts no notifications,
+    /// doesn't bounce the Dock and isn't counted in the Dock badge.
+    var muted = false
 }
 
 /// A folder header in the sidebar. Its tabs start in the folder; it goes away with its last tab.
@@ -338,6 +341,10 @@ final class Workspace {
     var adoptsOrphans = true
     var keepsEmptyWindow = false
     private(set) var detachedPanes: Set<String> = []
+    /// Tabs marked unread with Mark as Unread: they read as done-and-unread until next shown.
+    private(set) var markedUnread: Set<String> = []
+    /// The tab `markSeen` last treated as on screen.
+    @ObservationIgnored private var lastShown: String?
     private(set) var closedTabs: [ClosedTab] = []
     /// Whether the user can see the window; nothing is "seen" while tern is in the background.
     var isActive = true {
@@ -433,6 +440,7 @@ final class Workspace {
 
     func isUnread(_ tab: Tab) -> Bool {
         guard !isVisible(tab) else { return false }
+        if markedUnread.contains(tab.id) { return true }
         return tab.root.panes.contains { pane in
             guard let s = sessions[pane], let seen = seen[pane] else { return false }
             return s.lastOutputMs > seen.output || s.bells > seen.bells
@@ -443,7 +451,10 @@ final class Workspace {
 
     /// What a session is doing, most urgent across its panes.
     func status(for tab: Tab, now: Date = Date()) -> SessionStatus {
-        tab.root.panes.map { status(pane: $0, visible: isVisible(tab), now: now) }.min() ?? .starting
+        let status = tab.root.panes.map { status(pane: $0, visible: isVisible(tab), now: now) }.min() ?? .starting
+        // Marked unread: at least as urgent as a finished turn you haven't looked at.
+        if markedUnread.contains(tab.id), !isVisible(tab), status > .doneUnread { return .doneUnread }
+        return status
     }
 
     /// One pane's state, as its header shows it.
@@ -545,6 +556,8 @@ final class Workspace {
 
     private func derivedTitle(_ tab: Tab) -> String? {
         if let name = tab.name, !name.isEmpty { return name }
+        // A name given to the tab's only pane (`tern tab --name`) is the name someone chose for it.
+        if tab.root.panes.count == 1, let given = paneName[tab.focusedPane], !given.isEmpty { return given }
         let ref = paneAgent[tab.focusedPane]
         guard let s = sessions[tab.focusedPane] else {
             // Not running yet (say, after a reboot): name it after what it was.
@@ -1032,7 +1045,24 @@ final class Workspace {
 
     var needsYouCount: Int {
         let now = Date()
-        return allTabs.filter { status(for: $0, now: now) == .needsYou }.count
+        return allTabs.filter { !$0.muted && status(for: $0, now: now) == .needsYou }.count
+    }
+
+    /// Mute Tab: keeps its state in the sidebar but stops its notifications and Dock badge.
+    func setMuted(_ tabID: String, _ muted: Bool) {
+        mutateTab(tabID) { $0.muted = muted }
+    }
+
+    func isMuted(_ tabID: String) -> Bool {
+        allTabs.first { $0.id == tabID }?.muted ?? false
+    }
+
+    /// Mark as Unread: the tab reads as finished-and-unread (bold, found by ⌘J) until it's next
+    /// shown. Marking the tab on screen leaves it marked once you move away.
+    func markUnread(_ tabID: String) {
+        guard allTabs.contains(where: { $0.id == tabID }) else { return }
+        markedUnread.insert(tabID)
+        changed()
     }
 
     func cyclePane(_ delta: Int) {
@@ -1141,6 +1171,9 @@ final class Workspace {
     /// Visible panes are always "seen".
     private func markSeen() {
         guard isActive, let tab = selectedTab else { return }
+        // Marked on screen, it stays marked until shown again after you leave it.
+        if markedUnread.contains(tab.id), lastShown != tab.id { markedUnread.remove(tab.id) }
+        lastShown = tab.id
         for pane in tab.root.panes {
             if let s = sessions[pane] { seen[pane] = Seen(s) }
         }
@@ -1474,7 +1507,7 @@ private extension KeyedDecodingContainer {
 // before they existed loads, and one that's mangled loses only what's mangled.
 
 extension Tab {
-    private enum CodingKeys: String, CodingKey { case id, name, root, focusedPane, zoomed, worktree, number }
+    private enum CodingKeys: String, CodingKey { case id, name, root, focusedPane, zoomed, worktree, number, muted }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -1486,6 +1519,7 @@ extension Tab {
         zoomed = false
         worktree = c.lenient(String.self, .worktree, decoder: decoder)
         number = c.lenient(Int.self, .number, decoder: decoder)
+        muted = c.lenient(Bool.self, .muted, decoder: decoder) ?? false
     }
 }
 

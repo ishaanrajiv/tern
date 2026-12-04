@@ -348,3 +348,57 @@ struct SettingsGlyph: View {
         .accessibilityHidden(true)
     }
 }
+
+// MARK: Shortcut hints
+
+extension ShortcutRegistry {
+    /// "Split Right  ⌘D": an action's name with its key, for tooltips. Just the name when the
+    /// command has no key (or the user removed it).
+    static func hint(_ title: String, _ id: String) -> String {
+        let key = label(id)
+        return key.isEmpty ? title : "\(title)  \(key)"
+    }
+
+    /// "⇧⌘P" as its keys, one cap each: ["⇧", "⌘", "P"].
+    static func caps(_ label: String) -> [String] {
+        var caps: [String] = []
+        var rest = Substring(label)
+        while let c = rest.first, "⌃⌥⇧⌘".contains(c) {
+            caps.append(String(c))
+            rest = rest.dropFirst()
+        }
+        if !rest.isEmpty { caps.append(String(rest)) }
+        return caps
+    }
+}
+
+extension View {
+    /// A tooltip naming the action and its current key, read from the registry so an override shows.
+    func shortcutHelp(_ title: String, _ id: String) -> some View {
+        help(ShortcutRegistry.hint(title, id))
+    }
+}
+
+/// A shortcut drawn as keycaps, one per modifier and key ("⇧ ⌘ P"), as onboarding and the
+/// palette's footer show them.
+struct KeyCaps: View {
+    let label: String
+    var size: CGFloat = 11
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(Array(ShortcutRegistry.caps(label).enumerated()), id: \.offset) { _, cap in
+                Text(cap)
+                    .font(.system(size: size, weight: .medium).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, cap.count > 1 ? 5 : 0)
+                    .frame(minWidth: size + 8, minHeight: size + 8)
+                    .background(Palette.chip, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(Palette.border))
+            }
+        }
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+    }
+}
