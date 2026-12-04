@@ -8,6 +8,26 @@ struct PaletteItem: Identifiable {
     let shortcut: String
     let symbol: String
     let action: () -> Void
+    /// The `ShortcutSpec` a command row runs: its key is read live, and ⌘↩ records a new one.
+    var commandID: String? = nil
+    /// A session that needs you or failed: its glyph and what the agent said.
+    var status: SessionStatus? = nil
+    var agent: String? = nil
+    var program: String? = nil
+    var message: String? = nil
+}
+
+extension PaletteItem {
+    /// A session row. One that needs you or failed says what's waiting, as the sidebar does.
+    static func session(_ tab: Tab, in workspace: Workspace, subtitle: String, symbol: String = "terminal",
+                        action: @escaping () -> Void) -> PaletteItem {
+        let status = workspace.status(for: tab)
+        let waiting = status == .needsYou || status == .failed
+        let message = waiting ? workspace.agentMessage(tab)?.split(whereSeparator: \.isNewline).joined(separator: " ") : nil
+        return PaletteItem(title: workspace.title(for: tab), subtitle: subtitle, shortcut: "", symbol: symbol, action: action,
+                           status: waiting ? status : nil, agent: workspace.agent(for: tab),
+                           program: workspace.program(for: tab), message: message)
+    }
 }
 
 /// Ranks `items` by how well `query` matches their title: prefix, then word
@@ -61,6 +81,8 @@ struct CommandPaletteView: View {
     /// Bumped on every change, so rows re-read values kept outside SwiftUI.
     @State private var revision = 0
     @State private var appeared = false
+    /// The command whose shortcut is being recorded, below the list.
+    @State private var recording: String?
     @FocusState private var focused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -78,6 +100,13 @@ struct CommandPaletteView: View {
     private var themeResults: [(id: String, name: String, theme: Theme?)] {
         fuzzyRank(QuickSetting.themes, query, title: \.name, subtitle: { _ in "" })
     }
+    /// The selected command, when ⌘↩ can record a new shortcut for it.
+    private var rebindable: String? {
+        guard mode == .commands, results.indices.contains(selection),
+              let id = results[selection].commandID, ShortcutEditing.canRebind(id) else { return nil }
+        return id
+    }
+
     private var count: Int {
         switch mode {
         case .commands: results.count
@@ -134,20 +163,18 @@ struct CommandPaletteView: View {
                     .onChange(of: selection) { _, i in proxy.scrollTo(rowID(i)) }
                 }
 
-                if mode != .commands {
-                    Rectangle().fill(Palette.border).frame(height: 1)
-                    HStack(spacing: 14) {
-                        Text("↑↓ move")
-                        Text(mode == .settings ? "←→ change" : "previews as you move")
-                        Text(mode == .settings ? "↩ toggle or open" : "↩ keep")
-                        Spacer()
-                        Text(mode == .settings ? "esc close" : "esc back")
+                // Below the list rather than in it, so it's always in view and always built.
+                if let id = recording {
+                    ShortcutRecorder(id: id, hints: false) {
+                        recording = nil
+                        // The row reads its new key.
+                        revision += 1
                     }
-                    .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
-                    .padding(.horizontal, 14)
-                    .frame(height: 30)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
                 }
+                Rectangle().fill(Palette.border).frame(height: 1)
+                footer
             }
             .frame(width: 600)
             .background(Palette.sidebar, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -164,8 +191,45 @@ struct CommandPaletteView: View {
             withAnimation(Motion.animation(0.2)) { appeared = true }
             DispatchQueue.main.async { focused = true }
         }
-        .onChange(of: query) { _, _ in selection = 0 }
-        .onChange(of: selection) { _, _ in previewTheme() }
+        .onChange(of: query) { _, _ in selection = 0; recording = nil }
+        .onChange(of: selection) { _, _ in previewTheme(); recording = nil }
+        .onChange(of: mode) { _, _ in recording = nil }
+        // ⌘↩ is also Zoom Pane's key, which the menu would run behind the palette.
+        .background(KeyCatcher { event in
+            guard recording == nil, event.keyCode == 36 || event.keyCode == 76,
+                  event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command else { return false }
+            if !event.isARepeat, let id = rebindable { recording = id }
+            return true
+        })
+    }
+
+    /// The keys that work here, as the folder picker lists its own.
+    @ViewBuilder private var footer: some View {
+        HStack(spacing: 14) {
+            switch mode {
+            case .commands:
+                if recording != nil {
+                    KeyHintLabel(key: "esc", label: "Cancel")
+                    KeyHintLabel(key: "⌫", label: "Remove Shortcut")
+                } else {
+                    KeyHintLabel(key: "↩", label: "Run")
+                    if rebindable != nil { KeyHintLabel(key: "⌘↩", label: "Change Shortcut") }
+                }
+            case .settings:
+                KeyHintLabel(key: "↑↓", label: "Move")
+                KeyHintLabel(key: "←→", label: "Change")
+                KeyHintLabel(key: "↩", label: "Toggle or Open")
+            case .themes:
+                KeyHintLabel(key: "↑↓", label: "Preview")
+                KeyHintLabel(key: "↩", label: "Keep")
+            }
+            Spacer()
+            if recording == nil {
+                KeyHintLabel(key: "esc", label: mode == .commands || mode == .settings ? "Close" : "Back")
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 9)
     }
 
     /// Scroll ids per mode: shared ones let the lazy list show one mode's rows in another.
@@ -189,7 +253,7 @@ struct CommandPaletteView: View {
         switch mode {
         case .commands:
             ForEach(Array(results.enumerated()), id: \.element.id) { i, item in
-                PaletteRow(item: item, selected: i == selection)
+                PaletteRow(item: item, selected: i == selection, revision: revision)
                     .id(rowID(i))
                     .onTapGesture {
                         selection = i
@@ -483,31 +547,50 @@ private struct ThemeRow: View {
 private struct PaletteRow: View {
     let item: PaletteItem
     let selected: Bool
+    /// Not shown: after a new shortcut is saved, the row reads its key again.
+    let revision: Int
 
     var body: some View {
         HStack(spacing: 9) {
-            Image(systemName: item.symbol)
-                .font(.system(size: 12))
-                .frame(width: 16)
-                .foregroundStyle(.secondary)
-            Text(item.title)
-                .font(.system(size: 13))
-                .lineLimit(1)
-                .layoutPriority(1)
-            if !item.subtitle.isEmpty {
-                Text(item.subtitle)
+            if let status = item.status {
+                StatusIcon(status: status, agent: item.agent, program: item.program)
+            } else {
+                Image(systemName: item.symbol)
                     .font(.system(size: 12))
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
-                    .truncationMode(.head)
+                    .frame(width: 16)
+                    .foregroundStyle(.secondary)
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 9) {
+                    Text(item.title)
+                        .font(.system(size: 13))
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                    if !item.subtitle.isEmpty {
+                        Text(item.subtitle)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                            .truncationMode(.head)
+                    }
+                }
+                // What the agent is waiting on, so you can answer without opening the tab first.
+                if let message = item.message, !message.isEmpty {
+                    Text(message)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
             }
             Spacer(minLength: 8)
-            Text(item.shortcut)
+            Text(item.commandID.map(ShortcutRegistry.label) ?? item.shortcut)
                 .font(.system(size: 11).monospacedDigit())
                 .foregroundStyle(.secondary)
         }
         .padding(.horizontal, 10)
-        .frame(height: 30)
+        .frame(minHeight: 30)
+        .padding(.vertical, item.message?.isEmpty == false ? 4 : 0)
         .background(selected ? Palette.selection : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
         .contentShape(Rectangle())
     }

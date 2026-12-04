@@ -289,6 +289,8 @@ enum ShortcutRegistry {
     static let defaults = Dictionary(uniqueKeysWithValues: specs.map { ($0.id, $0.defaults) })
 
     static func spec(_ id: String) -> ShortcutSpec? { byID[id] }
+    /// The command a cheat sheet row or an override line names by title.
+    static func spec(titled title: String) -> ShortcutSpec? { byTitle[title] }
 
     /// The bindings in effect: defaults with the user's valid overrides.
     private(set) static var bindings: [String: [KeyBinding]] = resolve(TerminalPreferences.current.shortcuts).bindings

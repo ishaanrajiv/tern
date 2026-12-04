@@ -103,9 +103,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.paletteSessions = { [weak self] in
             self?.windows.enumerated().flatMap { index, owner in
                 owner.workspace.allTabs.map { tab in
-                    PaletteItem(title: owner.workspace.title(for: tab),
+                    PaletteItem.session(tab, in: owner.workspace,
                         subtitle: (owner.workspace.project(containing: tab.id)?.name ?? "") + " · Window \(index + 1)",
-                        shortcut: "", symbol: "terminal", action: { [weak owner] in
+                        action: { [weak owner] in
                             owner?.workspace.select(tab.id); owner?.showWindow(nil); owner?.window?.makeKeyAndOrderFront(nil)
                         })
                 }

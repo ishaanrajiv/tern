@@ -331,3 +331,17 @@ struct TerminalSettings: View {
         .onReceive(NotificationCenter.default.publisher(for: TerminalPreferences.didChange)) { _ in draft = TerminalPreferences.current }
     }
 }
+
+extension TerminalPreferences {
+    /// Saves new App shortcuts text, as a recorded shortcut does. Only the `shortcut` lines are
+    /// written, so the other settings keep coming from your Ghostty config unless the file sets
+    /// them. Writing applies the file: the registry reloads and menus rebuild, as after Settings.
+    static func saveShortcuts(_ text: String) throws {
+        // Lines the file already had wrong stay its problem, not this change's.
+        let old = Set(ShortcutRegistry.resolve(current.shortcuts).problems)
+        if let problem = ShortcutRegistry.resolve(text).problems.first(where: { !old.contains($0) }) {
+            throw PreferencesError.invalid(problem)
+        }
+        try ConfigStore.shared.write { $0.set("shortcut", lines(text)) }
+    }
+}

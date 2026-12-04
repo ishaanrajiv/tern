@@ -46,17 +46,18 @@ Mac-native, and sessions survive quitting the app.
   So can any program that speaks the [OSC 7501](https://www.superlogical.com/rex/docs/build/program-status)
   program status protocol, such as a build or deploy script: it gets a rounded-square glyph, its
   progress as a ring, and its message in the header. ⌘J jumps across windows to the next tab that
-  needs you, and the Dock badge counts the waiting ones. Notifications need macOS's permission,
-  which tern requests only when you click Turn On in the Welcome or Settings → Agents. macOS asks
-  once: a request that goes unanswered counts as a no, and macOS doesn't ask again. Settings →
-  Agents then offers to open System Settings → Notifications, where you can turn them on for tern.
+  needs you, and the Dock badge counts the waiting ones; the palette's session search shows what
+  each waiting or failed agent said. Notifications need macOS's permission, which tern requests
+  only when you click Turn On in the Welcome or Settings → Agents. macOS asks once: a request that
+  goes unanswered counts as a no, and macOS doesn't ask again. Settings → Agents then offers to
+  open System Settings → Notifications, where you can turn them on for tern.
 - **Status Board.** ⌥⌘J, or the toolbar button beside Open Folder, puts every tab that wants
   attention in the sidebar in place of the folders, across the window's folders: needs you,
   failed, working (agents and programs that report their status) and done, most urgent first.
   Each card shows the tab, its folder, how long it has been that way and, when it's blocked,
-  what it's asking. Click one to show it; the board
-  stays open until you switch back with ⌥⌘J or the folder button at its top. The toolbar button
-  has an amber dot while a tab that isn't muted needs you.
+  what it's asking. Click one to show it; the board stays open until you switch back with ⌥⌘J or
+  the folder button at its top. The toolbar button has an amber dot while a tab that isn't muted
+  needs you.
 - **Mute and Mark as Unread.** File → Mute Tab (also in a tab's context menu) silences one tab:
   no notifications, sound or Dock bounce, and it leaves the Dock badge count. Its row keeps its
   status, with a small bell-slash, and ⌘J still stops at it. ternd's phone pushes aren't muted.
@@ -193,9 +194,11 @@ Try Again. tern never refreshes that token.
 <!-- keys:end -->
 
 tern's shortcuts take priority over terminal bindings. All of them use ⌘ (⌃⇥ aside), so ⌃ and ⌥
-keys always reach the terminal and the agent in it. To rebind one, add a line such as
-`New Tab = cmd+shift+y` (or `= none`) under Settings → Terminal → App shortcuts. tern ignores an
-override that clashes with another command or with a macOS shortcut. Ghostty key bindings go under
+keys always reach the terminal and the agent in it. To rebind one, press ⌘↩ on a command in the
+palette, or hover its row in the ⌘/ sheet and choose Change…, then press the new keys: Esc cancels
+and ⌫ removes the shortcut. Or add a line such as `New Tab = cmd+shift+y` (or `= none`) under
+Settings → Terminal → App shortcuts. tern refuses a shortcut that clashes with another command or
+with a macOS shortcut, and ignores such a line in the settings. Ghostty key bindings go under
 Terminal bindings.
 Multiline pastes without bracketed paste, and clipboard access through escape codes, ask first.
 
