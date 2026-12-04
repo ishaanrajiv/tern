@@ -832,6 +832,7 @@ private struct EmptyState: View {
             }
         }
         .opacity(quiet ? 0 : 1)
+        .accessibilityHidden(quiet)
         .animation(Motion.animation(), value: quiet)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {

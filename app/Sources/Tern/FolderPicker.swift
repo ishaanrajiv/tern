@@ -381,7 +381,11 @@ final class FolderPickerModel {
     func complete() {
         let r = results
         guard r.indices.contains(selection) else { return }
-        let item = r[selection]
+        var item = r[selection]
+        // The folder typed with its slash is already filled in: ⇥ goes on into the first one inside.
+        if item.typed, query.trimmingCharacters(in: .whitespaces).hasSuffix("/"), r.indices.contains(selection + 1) {
+            item = r[selection + 1]
+        }
         if item.source == .device { query = item.path; return }
         query = item.location.label + (item.location.path == "/" ? "" : "/")
     }

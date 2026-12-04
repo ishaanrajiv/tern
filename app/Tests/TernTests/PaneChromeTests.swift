@@ -117,4 +117,18 @@ final class PaneChromeTests: XCTestCase {
         model.query = dir + "/"
         XCTAssertEqual(model.results.first?.path, Workspace.normalize(dir))
     }
+
+    func testTabFromATypedFolderGoesIntoTheFirstOneInside() throws {
+        let dir = try tempDir()
+        try FileManager.default.createDirectory(atPath: dir + "/sub", withIntermediateDirectories: true)
+        let model = FolderPickerModel(workspace: Workspace())
+        model.query = dir + "/"
+        XCTAssertTrue(model.results.first?.typed ?? false)
+        model.complete()
+        XCTAssertTrue(model.query.hasSuffix("/sub/"), model.query)
+        // Without the slash, ⇥ fills in the typed folder's own slash.
+        model.query = dir + "/sub"
+        model.complete()
+        XCTAssertTrue(model.query.hasSuffix("/sub/"), model.query)
+    }
 }
