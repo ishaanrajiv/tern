@@ -952,19 +952,26 @@ private struct NotificationTable: View {
         SettingsSection("Notify me", footer: "Banners show only for sessions you aren't looking at.") {
             HStack(alignment: .bottom, spacing: 0) {
                 Spacer(minLength: 12)
-                ColumnHead(title: "Banner", key: nil)
-                ColumnHead(title: "Phone", key: NotifyEvents.key)
+                ColumnHead(title: "Banner")
+                ColumnHead(title: "Phone")
             }
             .padding(.bottom, 6)
             .id(NotifyEvents.key)
             row("notify-needs-you", "Needs you", status: .needsYou, banner: $needsYou, event: "needs-you", phone: phone)
             row("notify-failed", "Failed", status: .failed, banner: $failed, event: "failed", phone: phone)
             row("notify-done", "Done", status: .doneUnread, banner: $done, event: "done", phone: phone)
-            if !phone {
-                Text("Phone pushes need an ntfy topic, under While you're away.")
+            // The Phone column's key, here rather than in its 64pt heading where it can't fit.
+            HStack(spacing: 12) {
+                Text(phone ? "The Phone column picks what ternd pushes while you're away."
+                           : "Phone pushes need an ntfy topic, under While you're away.")
                     .font(.system(size: 11.5)).foregroundStyle(.secondary)
-                    .settingsRow()
+                Spacer(minLength: 12)
+                Text(NotifyEvents.key)
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
             }
+            .settingsRow()
             if let problem {
                 Text(problem).font(.system(size: 11.5)).foregroundStyle(Palette.errorText).settingsRow()
             }
@@ -1020,16 +1027,10 @@ private struct NotificationTable: View {
 
     private struct ColumnHead: View {
         let title: String
-        let key: String?
 
         var body: some View {
-            VStack(spacing: 2) {
-                Text(title).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.secondary)
-                if let key {
-                    Text(key).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.secondary).textSelection(.enabled).fixedSize()
-                }
-            }
-            .frame(width: NotificationTable.column)
+            Text(title).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.secondary)
+                .frame(width: NotificationTable.column)
         }
     }
 }

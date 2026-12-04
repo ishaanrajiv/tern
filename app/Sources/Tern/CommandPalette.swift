@@ -158,6 +158,10 @@ struct CommandPaletteView: View {
                             }
                         }
                         .padding(6)
+                        // Rows are keyed by position for scrolling, and session rows with a
+                        // message are taller; a fresh list per search keeps it from showing
+                        // the last search's rows.
+                        .id("\(mode)|\(query)")
                     }
                     .frame(maxHeight: 396)
                     .onChange(of: selection) { _, i in proxy.scrollTo(rowID(i)) }

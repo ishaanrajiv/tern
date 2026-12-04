@@ -75,6 +75,8 @@ struct WelcomeView: View {
                     .padding(.horizontal, 20)
                     .padding(.vertical, 12)
             }
+            // A card the height of its step, not of the window: the pages' spacers only centre.
+            .fixedSize(horizontal: false, vertical: true)
             .frame(width: Self.width)
             .background(Palette.sidebar, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Palette.border))
