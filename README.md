@@ -49,7 +49,7 @@ Mac-native, and sessions survive quitting the app.
   them on for tern.
 - **Status Board.** ⌥⌘J, or the toolbar button beside Open Folder, puts every tab that wants
   attention in the sidebar in place of the folders, across the window's folders: needs you,
-  failed, working and done, most urgent first. Each card shows the tab, its folder, how long it
+  failed, working (agents and programs that report their status) and done, most urgent first. Each card shows the tab, its folder, how long it
   has been that way and, when it's blocked, what it's asking. Click one to show it; the board
   stays open until you switch back with ⌥⌘J or the folder button at its top. The toolbar button
   has an amber dot while a tab that isn't muted needs you.

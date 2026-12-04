@@ -351,7 +351,7 @@ private struct TabRow: View {
                     .help(status.label)
             } else if emphasized {
                 // The age only when it tells you something: how long it has waited, failed or sat unread.
-                Text(relativeAge(workspace.lastActivity(tab), now: now))
+                Text(relativeAge(workspace.attentionSince(tab), now: now))
                     .font(.system(size: 11, weight: status == .needsYou ? .semibold : .regular).monospacedDigit())
                     .foregroundStyle(status == .needsYou ? amber : ink2)
                     .frame(minWidth: 22, alignment: .trailing)

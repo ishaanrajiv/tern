@@ -26,19 +26,27 @@ extension Workspace {
 
     /// Every tab that wants attention, grouped by state in urgency order, each group in sidebar
     /// order. Empty groups are left out. Muted tabs are listed: muting stops notifications, not
-    /// the tab's state.
+    /// the tab's state. Working means an agent or a program that reports its status, as in the
+    /// header: a dev server printing logs isn't news.
     func boardGroups(now: Date = Date()) -> [BoardGroup] {
         var buckets: [SessionStatus: [BoardEntry]] = [:]
         for project in orderedProjects {
             for tab in project.tabs {
                 let status = status(for: tab, now: now)
                 guard Self.boardStatuses.contains(status) else { continue }
+                if status == .working, agent(for: tab) == nil, program(for: tab) == nil { continue }
                 buckets[status, default: []].append(BoardEntry(tab: tab, folder: project.name))
             }
         }
         return Self.boardStatuses.compactMap { status in
             buckets[status].map { BoardGroup(status: status, entries: $0) }
         }
+    }
+
+    /// How long a tab has been in the state it shows: since an agent's or program's last report,
+    /// otherwise since its last output (a bell, a finished command).
+    func attentionSince(_ tab: Tab) -> Date? {
+        stateSince(tab) ?? lastActivity(tab)
     }
 }
 
@@ -161,7 +169,7 @@ private struct BoardCard: View {
         let blocked = status == .needsYou || status == .failed
         let message = blocked ? workspace.agentMessage(tab) : nil
         let kind = blockKindLabel(workspace.urgentSession(tab, now: now)?.agentKind)
-        let age = relativeAge(workspace.stateSince(tab) ?? workspace.lastActivity(tab), now: now)
+        let age = relativeAge(workspace.attentionSince(tab), now: now)
         HStack(alignment: .top, spacing: 8) {
             StatusIcon(status: status, agent: workspace.agent(for: tab), program: workspace.program(for: tab),
                        turning: indicator == .turning)

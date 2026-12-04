@@ -225,6 +225,9 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         contentView?.layer?.backgroundColor = theme.sidebar.cgColor
         (splitController.splitView as? ThemedSplitView)?.needsDisplay = true
         terminalArea.themeChanged()
+        // The board button's dot is drawn in the theme's amber.
+        boardItemState = nil
+        updateBoardItem()
     }
 
     private func measureTitlebar() {
@@ -368,7 +371,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             + (state.waiting ? "\nSomething needs you" : "")
     }
 
-    private static func boardImage(open: Bool, waiting: Bool) -> NSImage? {
+    static func boardImage(open: Bool, waiting: Bool) -> NSImage? {
         let name = open ? "rectangle.grid.1x2.fill" : "rectangle.grid.1x2"
         guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: "Status Board") else { return nil }
         guard waiting else { return symbol }
@@ -727,6 +730,11 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     private func rename(tabID: String) {
         guard let tab = workspace.allTabs.first(where: { $0.id == tabID }) else { return }
         if splitController.splitViewItems.first?.isCollapsed == true { splitController.toggleSidebar(nil) }
+        // The name is edited in the tab's sidebar row, which the Status Board hides.
+        if sidebarMode.board {
+            sidebarMode.board = false
+            updateBoardItem()
+        }
         if let project = workspace.projects.first(where: { $0.tabs.contains { $0.id == tab.id } }), project.collapsed {
             workspace.setCollapsed(project.path, false)
         }

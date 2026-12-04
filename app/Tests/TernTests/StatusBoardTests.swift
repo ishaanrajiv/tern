@@ -4,10 +4,10 @@ import XCTest
 /// The Status Board's groups, Mute Tab's effect on alerts, and the Mute / Unmute title.
 @MainActor
 final class StatusBoardTests: XCTestCase {
-    private func session(_ pane: String, process: String = "claude", fields: String = "") throws -> SessionInfo {
+    private func session(_ pane: String, process: String = "claude", lastOutput: UInt64 = 0, fields: String = "") throws -> SessionInfo {
         let json = """
         {"id":"\(pane)","pid":1,"cols":80,"rows":24,"clients":1,"process":"\(process)","title":"",
-         "last_output_ms":0,"bells":0\(fields.isEmpty ? "" : "," + fields)}
+         "last_output_ms":\(lastOutput),"bells":0\(fields.isEmpty ? "" : "," + fields)}
         """
         let d = JSONDecoder()
         d.keyDecodingStrategy = .convertFromSnakeCase
@@ -64,8 +64,22 @@ final class StatusBoardTests: XCTestCase {
         let w = Workspace()
         w.adoptsOrphans = false
         let tab = w.newTab(projectPath: "/a", cwd: "/a")
-        w.update(sessions: [try session(tab.focusedPane, process: "zsh")])
+        let server = w.newTab(projectPath: "/a", cwd: "/a")
+        let now = UInt64(Date().timeIntervalSince1970 * 1000)
+        // A dev server printing logs reads as working in its row, but it reports nothing.
+        w.update(sessions: [try session(tab.focusedPane, process: "zsh"),
+                            try session(server.focusedPane, process: "node", lastOutput: now)])
+        w.select(tab.id)
+        XCTAssertEqual(w.status(for: server), .working)
         XCTAssertEqual(w.boardGroups(), [])
+    }
+
+    func testBoardButtonSymbolsExist() {
+        for open in [false, true] {
+            for waiting in [false, true] {
+                XCTAssertNotNil(MainWindowController.boardImage(open: open, waiting: waiting))
+            }
+        }
     }
 
     func testMarkedUnreadTabsJoinTheDoneGroup() throws {
