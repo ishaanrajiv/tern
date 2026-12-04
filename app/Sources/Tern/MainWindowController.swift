@@ -315,11 +315,26 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         let item = NSToolbarItem(itemIdentifier: id)
         item.image = NSImage(systemSymbolName: "folder.badge.plus", accessibilityDescription: "Open Folder")
         item.label = "Open Folder"
-        item.toolTip = "Open Folder (\(ShortcutRegistry.label("folder.open")))"
+        item.toolTip = ShortcutRegistry.hint("Open Folder", "folder.open")
         item.isBordered = true
         item.target = self
         item.action = #selector(openFolderAction)
         return item
+    }
+
+    /// The system's sidebar button never reaches the delegate above; it gets its tooltip here.
+    func toolbarWillAddItem(_ notification: Notification) {
+        guard let item = notification.userInfo?["item"] as? NSToolbarItem else { return }
+        retitle(item)
+    }
+
+    /// Tooltips that name the current keys, read again when a shortcut changes.
+    private func retitle(_ item: NSToolbarItem) {
+        switch item.itemIdentifier {
+        case .toggleSidebar: item.toolTip = ShortcutRegistry.hint("Toggle Sidebar", "view.sidebar")
+        case .init("new"): item.toolTip = ShortcutRegistry.hint("Open Folder", "folder.open")
+        default: break
+        }
     }
 
     @objc private func openFolderAction() { toggleFolderPicker() }
@@ -529,9 +544,11 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         ] : [])
     }
 
-    /// The empty card names the Open Folder shortcut as it's currently bound.
+    /// The empty card names the Open Folder shortcut as it's currently bound, and steps back
+    /// while the picker is over it. Toolbar tooltips follow the same bindings.
     private func updateEmptyState() {
-        emptyHost?.rootView = EmptyState(shortcut: ShortcutRegistry.label("folder.open"))
+        emptyHost?.rootView = EmptyState(shortcut: ShortcutRegistry.label("folder.open"), quiet: pickerHost != nil)
+        for item in window?.toolbar?.items ?? [] { retitle(item) }
     }
 
     // MARK: Palette
@@ -614,6 +631,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         contentView.addSubview(host)
         pickerHost = host
         picker = model
+        updateEmptyState()
     }
 
     private func closeFolderPicker() {
@@ -621,6 +639,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         pickerHost?.removeFromSuperview()
         pickerHost = nil
         picker = nil
+        updateEmptyState()
         lastFocusKey = ""
         sync()
     }
@@ -789,8 +808,10 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 }
 
 /// The card shown with no tabs: tern's mark, dimmed with its cursor lit, and the way to start.
+/// With the folder picker open over it, only the card stays, so the hint isn't said twice.
 private struct EmptyState: View {
     var shortcut = ""
+    var quiet = false
 
     var body: some View {
         VStack(spacing: 14) {
@@ -802,13 +823,7 @@ private struct EmptyState: View {
                     .foregroundStyle(.secondary)
                 if !shortcut.isEmpty {
                     HStack(spacing: 6) {
-                        Text(shortcut)
-                            .font(.system(size: 11).monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 5)
-                            .frame(height: 18)
-                            .background(Palette.chip, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(Palette.border))
+                        KeyCaps(label: shortcut)
                         Text("open a folder")
                     }
                     .font(.system(size: 12.5))
@@ -816,12 +831,9 @@ private struct EmptyState: View {
                 }
             }
         }
+        .opacity(quiet ? 0 : 1)
+        .animation(Motion.animation(), value: quiet)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .overlay(alignment: .bottom) {
-            Wordmark(height: 13)
-                .foregroundStyle(.tertiary)
-                .padding(.bottom, 22)
-        }
         .background {
             let card = RoundedRectangle(cornerRadius: PaneCard.radius, style: .continuous)
             card.fill(Palette.terminal).overlay(card.strokeBorder(Palette.border))

@@ -432,6 +432,20 @@ final class Workspace {
         return real
     }
 
+    /// Whether a pane sits at the root of its folder (or its tab's worktree), which the folder
+    /// header already names. Compared as `strayCwd` does: "/tmp" is "/private/tmp".
+    func isAtRoot(pane: String) -> Bool {
+        guard let cwd = sessions[pane]?.cwd,
+              let project = projects.first(where: { $0.tabs.contains { $0.root.panes.contains(pane) } }),
+              let tab = project.tabs.first(where: { $0.root.panes.contains(pane) }) else { return false }
+        if let host = project.host {
+            let base = project.location.path
+            return cwd == base || Device.abbreviate(cwd, home: Device.home(host)) == base
+        }
+        let base = tab.worktree ?? project.path
+        return cwd == base || cwd == resolved(base)
+    }
+
     /// Where a pane is, on the device its folder is on.
     func cwd(for pane: String) -> String {
         sessions[pane]?.cwd ?? paneCwd[pane] ?? projects.first { $0.tabs.contains { $0.root.panes.contains(pane) } }
