@@ -354,6 +354,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         switch item.itemIdentifier {
         case .toggleSidebar: item.toolTip = ShortcutRegistry.hint("Toggle Sidebar", "view.sidebar")
         case .init("new"): item.toolTip = ShortcutRegistry.hint("Open Folder", "folder.open")
+        case .init("board"): boardItemState = nil; updateBoardItem()
         default: break
         }
     }
