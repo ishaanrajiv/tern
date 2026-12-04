@@ -126,6 +126,7 @@ final class ConfigStore {
         ConfigSetting(key: "tab-worktrees", pref: Prefs.worktrees, kind: .flag),
         ConfigSetting(key: "notify-needs-you", pref: Prefs.notifyNeedsYou, kind: .flag),
         ConfigSetting(key: "notify-done", pref: Prefs.notifyDone, kind: .flag),
+        ConfigSetting(key: "notify-failed", pref: Prefs.notifyFailed, kind: .flag),
         ConfigSetting(key: "notify-command-done", pref: Prefs.notifyCommandDone, kind: .flag),
         ConfigSetting(key: "resume-agents", pref: Prefs.resumeAgents, kind: .flag),
         ConfigSetting(key: "claude-account-usage", pref: Prefs.claudeAccountUsage, kind: .flag),
@@ -172,6 +173,7 @@ final class ConfigStore {
     func start() {
         migrate()
         reload(force: true)
+        migrateNotifyFailed()
         started = true
         observers = [
             NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: defaults, queue: .main) { [weak self] _ in
@@ -188,6 +190,12 @@ final class ConfigStore {
     /// The file's path with symlinks resolved, so a config kept in a dotfiles repository stays linked.
     private var target: URL { url.resolvingSymlinksInPath() }
 
+    /// The file's text for a write: empty when there's no file yet, an error when it can't be read.
+    private func fileText() throws -> String {
+        guard FileManager.default.fileExists(atPath: target.path) else { return "" }
+        return try String(contentsOf: target, encoding: .utf8)
+    }
+
     /// Reads the file and applies it if it changed.
     func reload(force: Bool = false) {
         let text = (try? String(contentsOf: target, encoding: .utf8)) ?? ""
@@ -198,6 +206,13 @@ final class ConfigStore {
 
     /// Changes the file, as Settings does, and applies the result.
     func write(_ change: (inout ConfigText) -> Void) throws {
+        // From the file as it is now, not as last read: an editor may have saved since. A file
+        // that's there but can't be read stops the write rather than being replaced.
+        let text = try fileText()
+        if text != config.text {
+            config = ConfigText(text)
+            apply()
+        }
         var next = config
         change(&next)
         guard next != config else { return }
@@ -289,7 +304,13 @@ final class ConfigStore {
     /// Writes the settings changed in the app since they were last applied. A setting the file
     /// doesn't mention is added only when it's no longer the default.
     func flush() {
-        var next = config
+        // The changes go onto the file as it is now, so an editor's newer lines stay.
+        guard let text = try? fileText() else {
+            NSLog("tern config: couldn't read %@; not writing settings changed in the app", url.path)
+            return
+        }
+        let base = ConfigText(text)
+        var next = base
         for s in Self.settings {
             let now = current(s)
             guard now != applied[s.key] else { continue }
@@ -297,7 +318,7 @@ final class ConfigStore {
             // An empty list is written `key =`, so it doesn't fall back to a default that isn't.
             if next.has(s.key) || now != registered(s) { next.set(s.key, now.isEmpty ? [""] : now) }
         }
-        guard next != config else { return }
+        guard next != base else { return }
         do {
             try Self.writePrivate(Data(next.text.utf8), to: target)
             config = next
@@ -327,6 +348,29 @@ final class ConfigStore {
             defaults.set(true, forKey: migratedKey)
         } catch {
             NSLog("tern config: couldn't migrate settings to %@: %@", url.path, error.localizedDescription)
+        }
+    }
+
+    private var notifyFailedKey: String { "notifyFailedMigrated:" + url.path }
+
+    /// Whether failures notify. Until `notify-failed` is in the file (the one-time write below
+    /// can fail on a read-only config), they follow `notify-done`, as they used to.
+    var notifiesFailures: Bool {
+        if !config.has("notify-failed"), !defaults.bool(forKey: notifyFailedKey) { return defaults.bool(forKey: Prefs.notifyDone) }
+        return defaults.bool(forKey: Prefs.notifyFailed)
+    }
+
+    /// Once per config path: `notify-failed` is newer than `notify-done`, which used to cover
+    /// failures too. Someone who turned that off keeps failures quiet as well.
+    func migrateNotifyFailed() {
+        guard !defaults.bool(forKey: notifyFailedKey) else { return }
+        do {
+            if !config.has("notify-failed"), !defaults.bool(forKey: Prefs.notifyDone) {
+                try write { $0.set("notify-failed", ["false"]) }
+            }
+            defaults.set(true, forKey: notifyFailedKey)
+        } catch {
+            NSLog("tern config: couldn't add notify-failed to %@: %@", url.path, error.localizedDescription)
         }
     }
 
@@ -376,6 +420,39 @@ final class ConfigStore {
             NSWorkspace.shared.open([target], withApplicationAt: editor, configuration: NSWorkspace.OpenConfiguration())
         } else {
             NSWorkspace.shared.open(target)
+        }
+    }
+}
+
+/// `notify-events`, which ternd reads: the events it pushes to your phone while you're away, as a
+/// comma list. Without the key it pushes needs-you, done and failed. An empty value would clear
+/// the key back to that default, so turning every one off writes `none`.
+nonisolated enum NotifyEvents {
+    static let key = "notify-events"
+    static let defaults = ["needs-you", "done", "failed"]
+
+    /// The events listed, or the defaults when the key isn't given.
+    static func parse(_ value: String?) -> [String] {
+        guard let value else { return defaults }
+        return value.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && $0 != "none" }
+    }
+
+    static func contains(_ event: String, in file: ConfigText) -> Bool {
+        parse(file.all(key).last).contains(event)
+    }
+
+    /// Turns `event` on or off, keeping the other events listed (`command-failed`, say). The
+    /// defaults alone remove the key.
+    static func set(_ event: String, _ on: Bool, in file: inout ConfigText) {
+        var events = parse(file.all(key).last).filter { $0 != event }
+        if on { events.append(event) }
+        let ours = defaults.filter(events.contains)
+        let others = events.filter { !defaults.contains($0) }
+        let next = ours + others
+        if Set(next) == Set(defaults) && next.count == defaults.count {
+            file.set(key, [])
+        } else {
+            file.set(key, [next.isEmpty ? "none" : next.joined(separator: ", ")])
         }
     }
 }

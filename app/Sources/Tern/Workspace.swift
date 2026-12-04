@@ -117,6 +117,9 @@ struct Tab: Codable, Identifiable, Equatable {
     /// The lowest number free in its folder when it opened, kept for life: "Shell 3" while
     /// another tab there is unnamed too.
     var number: Int?
+    /// Muted with Mute Tab: it still shows its state in the sidebar, but posts no notifications,
+    /// doesn't bounce the Dock and isn't counted in the Dock badge.
+    var muted = false
 }
 
 /// A folder header in the sidebar. Its tabs start in the folder; it goes away with its last tab.
@@ -223,6 +226,10 @@ enum Prefs {
     static let notifyNeedsYou = "notifyNeedsYou"
     static let notifyCommandDone = "notifyCommandDone"
     static let notifyDone = "notifyDone"
+    /// An agent failed; `notify-failed`, which an older tern folded into `notify-done`.
+    static let notifyFailed = "notifyFailed"
+    /// The first-run Welcome has been shown (or skipped). Not a config key.
+    static let welcomeSeen = "welcomeSeen"
     static let worktrees = "worktreePerSession"
     static let resumeAgents = "resumeAgents"
     static let hooksPromptDismissed = "hooksPromptDismissed"
@@ -246,7 +253,7 @@ enum Prefs {
 
     static func registerDefaults() {
         defaults.register(defaults: [
-            globalHotkey: false, fileEditor: "system", notifyNeedsYou: true, notifyDone: true, notifyCommandDone: true, worktrees: false, resumeAgents: true,
+            globalHotkey: false, fileEditor: "system", notifyNeedsYou: true, notifyDone: true, notifyFailed: true, notifyCommandDone: true, worktrees: false, resumeAgents: true,
             folderOrder: FolderOrder.manual.rawValue, repoRoots: "~/dev", theme: Theme.defaultID,
             claudeAccountUsage: false, workingIndicator: WorkingIndicator.trailing.rawValue,
             // Every release is an alpha prerelease for now.
@@ -293,7 +300,10 @@ final class Workspace {
     init(storageURL: URL = Workspace.layoutURL, window: String? = nil) { self.storageURL = storageURL; self.window = window }
     nonisolated private static let saveQueue = DispatchQueue(label: "tern.layout-save")
     private(set) var projects: [Project] = []
-    var selectedTabID: String?
+    var selectedTabID: String? {
+        // Moving to another tab is leaving this one: a tab marked unread clears when you come back.
+        didSet { if selectedTabID != oldValue { lastShown = nil } }
+    }
     /// Live session state from ternd, keyed by pane (session) id.
     private(set) var sessions: [String: SessionInfo] = [:]
     /// Last known working directory per pane, so a pane whose session is gone
@@ -338,10 +348,15 @@ final class Workspace {
     var adoptsOrphans = true
     var keepsEmptyWindow = false
     private(set) var detachedPanes: Set<String> = []
+    /// Tabs marked unread with Mark as Unread: they read as done-and-unread until next shown.
+    private(set) var markedUnread: Set<String> = []
+    /// The tab `markSeen` last treated as on screen.
+    @ObservationIgnored private var lastShown: String?
     private(set) var closedTabs: [ClosedTab] = []
     /// Whether the user can see the window; nothing is "seen" while tern is in the background.
     var isActive = true {
-        didSet { if isActive { markSeen() } }
+        // Leaving counts as moving away, so coming back shows a tab marked unread again.
+        didSet { if isActive { markSeen() } else { lastShown = nil } }
     }
 
     /// An agent in a pane changed state: (tab, pane, session info).
@@ -425,6 +440,20 @@ final class Workspace {
         return real
     }
 
+    /// Whether a pane sits at the root of its folder (or its tab's worktree), which the folder
+    /// header already names. Compared as `strayCwd` does: "/tmp" is "/private/tmp".
+    func isAtRoot(pane: String) -> Bool {
+        guard let cwd = sessions[pane]?.cwd,
+              let project = projects.first(where: { $0.tabs.contains { $0.root.panes.contains(pane) } }),
+              let tab = project.tabs.first(where: { $0.root.panes.contains(pane) }) else { return false }
+        if let host = project.host {
+            let base = project.location.path
+            return cwd == base || Device.abbreviate(cwd, home: Device.home(host)) == base
+        }
+        let base = tab.worktree ?? project.path
+        return cwd == base || cwd == resolved(base)
+    }
+
     /// Where a pane is, on the device its folder is on.
     func cwd(for pane: String) -> String {
         sessions[pane]?.cwd ?? paneCwd[pane] ?? projects.first { $0.tabs.contains { $0.root.panes.contains(pane) } }
@@ -433,6 +462,7 @@ final class Workspace {
 
     func isUnread(_ tab: Tab) -> Bool {
         guard !isVisible(tab) else { return false }
+        if markedUnread.contains(tab.id) { return true }
         return tab.root.panes.contains { pane in
             guard let s = sessions[pane], let seen = seen[pane] else { return false }
             return s.lastOutputMs > seen.output || s.bells > seen.bells
@@ -443,7 +473,10 @@ final class Workspace {
 
     /// What a session is doing, most urgent across its panes.
     func status(for tab: Tab, now: Date = Date()) -> SessionStatus {
-        tab.root.panes.map { status(pane: $0, visible: isVisible(tab), now: now) }.min() ?? .starting
+        let status = tab.root.panes.map { status(pane: $0, visible: isVisible(tab), now: now) }.min() ?? .starting
+        // Marked unread: at least as urgent as a finished turn you haven't looked at.
+        if markedUnread.contains(tab.id), !isVisible(tab), status > .doneUnread { return .doneUnread }
+        return status
     }
 
     /// One pane's state, as its header shows it.
@@ -519,6 +552,13 @@ final class Workspace {
 
     /// What the agent in this tab last said, if it's waiting on you or just finished.
     func agentMessage(_ tab: Tab) -> String? {
+        // The pane that gives the tab its status says why, not an older report in another pane.
+        if let urgent = urgentSession(tab) {
+            if urgent.agentState == "needs_you" || urgent.agentState == "failed" { return urgent.agentMessage }
+            // Waiting for another reason (a bell): no other pane's old report explains it.
+            let status = status(for: tab)
+            if status == .needsYou || status == .failed { return nil }
+        }
         let infos = tab.root.panes.compactMap { sessions[$0] }
         return (infos.first { $0.agentState == "needs_you" } ?? infos.first { $0.agentState == "failed" }
             ?? infos.first { $0.id == tab.focusedPane })?.agentMessage
@@ -545,6 +585,8 @@ final class Workspace {
 
     private func derivedTitle(_ tab: Tab) -> String? {
         if let name = tab.name, !name.isEmpty { return name }
+        // A name given to the tab's only pane (`tern tab --name`) is the name someone chose for it.
+        if tab.root.panes.count == 1, let given = paneName[tab.focusedPane], !given.isEmpty { return given }
         let ref = paneAgent[tab.focusedPane]
         guard let s = sessions[tab.focusedPane] else {
             // Not running yet (say, after a reboot): name it after what it was.
@@ -1032,7 +1074,26 @@ final class Workspace {
 
     var needsYouCount: Int {
         let now = Date()
-        return allTabs.filter { status(for: $0, now: now) == .needsYou }.count
+        return allTabs.filter { !$0.muted && status(for: $0, now: now) == .needsYou }.count
+    }
+
+    /// Mute Tab: keeps its state in the sidebar but stops its notifications and Dock badge.
+    func setMuted(_ tabID: String, _ muted: Bool) {
+        mutateTab(tabID) { $0.muted = muted }
+    }
+
+    func isMuted(_ tabID: String) -> Bool {
+        allTabs.first { $0.id == tabID }?.muted ?? false
+    }
+
+    /// Mark as Unread: the tab reads as finished-and-unread (bold, found by ⌘J) until it's next
+    /// shown. Marking the tab on screen leaves it marked once you move away.
+    func markUnread(_ tabID: String) {
+        guard allTabs.contains(where: { $0.id == tabID }) else { return }
+        markedUnread.insert(tabID)
+        // Marked while on screen: it stays marked until you leave it and come back.
+        if isActive, selectedTabID == tabID { lastShown = tabID }
+        changed()
     }
 
     func cyclePane(_ delta: Int) {
@@ -1140,7 +1201,11 @@ final class Workspace {
 
     /// Visible panes are always "seen".
     private func markSeen() {
+        if !markedUnread.isEmpty { markedUnread.formIntersection(allTabs.map(\.id)) }
         guard isActive, let tab = selectedTab else { return }
+        // Marked on screen, it stays marked until shown again after you leave it.
+        if markedUnread.contains(tab.id), lastShown != tab.id { markedUnread.remove(tab.id) }
+        lastShown = tab.id
         for pane in tab.root.panes {
             if let s = sessions[pane] { seen[pane] = Seen(s) }
         }
@@ -1474,7 +1539,7 @@ private extension KeyedDecodingContainer {
 // before they existed loads, and one that's mangled loses only what's mangled.
 
 extension Tab {
-    private enum CodingKeys: String, CodingKey { case id, name, root, focusedPane, zoomed, worktree, number }
+    private enum CodingKeys: String, CodingKey { case id, name, root, focusedPane, zoomed, worktree, number, muted }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -1486,6 +1551,7 @@ extension Tab {
         zoomed = false
         worktree = c.lenient(String.self, .worktree, decoder: decoder)
         number = c.lenient(Int.self, .number, decoder: decoder)
+        muted = c.lenient(Bool.self, .muted, decoder: decoder) ?? false
     }
 }
 

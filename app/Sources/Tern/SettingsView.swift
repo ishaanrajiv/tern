@@ -115,10 +115,14 @@ enum SettingsIndex {
             SettingInfo(id: "keybind", pane: .terminal, title: "Terminal bindings", key: "keybind", terms: "keys keyboard ghostty"),
 
             SettingInfo(id: "hooks", pane: .agents, title: "Claude Code and Codex hooks", terms: "integrations status"),
-            SettingInfo(id: "notify-needs-you", pane: .agents, title: "An agent needs your input", key: "notify-needs-you",
-                        terms: "notifications notify"),
-            SettingInfo(id: "notify-done", pane: .agents, title: "An agent finishes", caption: "Only for sessions you aren't looking at.",
-                        key: "notify-done", terms: "notifications notify"),
+            SettingInfo(id: "notify-needs-you", pane: .agents, title: "Notify when an agent needs you", key: "notify-needs-you",
+                        terms: "notifications banner input question permission"),
+            SettingInfo(id: "notify-failed", pane: .agents, title: "Notify when an agent fails", key: "notify-failed",
+                        terms: "notifications banner error"),
+            SettingInfo(id: "notify-done", pane: .agents, title: "Notify when an agent finishes", key: "notify-done",
+                        terms: "notifications banner done"),
+            SettingInfo(id: "notify-events", pane: .agents, title: "Push to my phone for", key: "notify-events",
+                        terms: "notifications notify away phone ntfy needs you done failed"),
             SettingInfo(id: "resume-agents", pane: .agents, title: "Resume agents after a reboot",
                         caption: "Reopens the Claude Code or Codex conversation when its previous session is gone.", key: "resume-agents"),
             SettingInfo(id: "claude-account-usage", pane: .agents, title: "Read Claude account usage",
@@ -700,13 +704,7 @@ struct AppearanceSettings: View {
         SettingsPage(pane: .appearance) {
             SettingsSection("Theme", footer: footer) {
                 VStack(alignment: .leading, spacing: 12) {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 84, maximum: 96), spacing: 14, alignment: .top)],
-                              alignment: .leading, spacing: 14) {
-                        ThemeSwatch(theme: .ternDark, alternate: .ternLight, selected: theme == Theme.defaultID) { theme = Theme.defaultID }
-                        ForEach(Theme.fixed + [GhosttyApp.shared.userTheme], id: \.id) { option in
-                            ThemeSwatch(theme: option, selected: theme == option.id) { theme = option.id }
-                        }
-                    }
+                    ThemeGrid(selection: $theme)
                     Text("theme")
                         .font(.system(size: 10.5, design: .monospaced))
                         .foregroundStyle(.secondary)
@@ -722,7 +720,26 @@ struct AppearanceSettings: View {
         }
     }
 
-    private var footer: String {
+    private var footer: String { ThemeGrid.note(for: theme) }
+}
+
+/// Every theme as a swatch, the chosen one lit. Settings → Appearance and the Welcome both use it;
+/// choosing one applies it at once.
+struct ThemeGrid: View {
+    @Binding var selection: String
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 84, maximum: 96), spacing: 14, alignment: .top)],
+                  alignment: .leading, spacing: 14) {
+            ThemeSwatch(theme: .ternDark, alternate: .ternLight, selected: selection == Theme.defaultID) { selection = Theme.defaultID }
+            ForEach(Theme.fixed + [GhosttyApp.shared.userTheme], id: \.id) { option in
+                ThemeSwatch(theme: option, selected: selection == option.id) { selection = option.id }
+            }
+        }
+    }
+
+    /// A line on what the chosen theme does.
+    static func note(for theme: String) -> String {
         switch theme {
         case "ghostty": "Uses the colours from your Ghostty config."
         case Theme.defaultID: "tern follows macOS's light or dark mode. The others look the same in both."
@@ -733,7 +750,7 @@ struct AppearanceSettings: View {
 
 /// A theme in miniature: sidebar, terminal and its colours, with the name under it. The default
 /// shows its light side across the corner.
-private struct ThemeSwatch: View {
+struct ThemeSwatch: View {
     let theme: Theme
     var alternate: Theme?
     let selected: Bool
@@ -814,38 +831,23 @@ struct AgentSettings: View {
     let hooks: AgentHooks
     let updates: UpdateCenter
     let usage: AgentUsage
-    @AppStorage(Prefs.notifyNeedsYou, store: Prefs.defaults) private var notifyNeedsYou = true
-    @AppStorage(Prefs.notifyDone, store: Prefs.defaults) private var notifyDone = true
     @AppStorage(Prefs.resumeAgents, store: Prefs.defaults) private var resumeAgents = true
     @AppStorage(Prefs.claudeAccountUsage, store: Prefs.defaults) private var claudeAccountUsage = false
-    private let permission = NotificationPermission.shared
+    @Environment(SettingsModel.self) private var model
 
     var body: some View {
         SettingsPage(pane: .agents, subtitle: "Hooks tell tern when an agent is working, waiting on you, or done.") {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .top, spacing: 12) {
-                    AgentCard(hooks: hooks, agent: "claude", updates: updates)
-                    AgentCard(hooks: hooks, agent: "codex", updates: updates)
+                    AgentCard(hooks: hooks, agent: "claude", updates: updates, highlighted: model.focus == "hooks")
+                    AgentCard(hooks: hooks, agent: "codex", updates: updates, highlighted: model.focus == "hooks")
                 }
                 if let error = hooks.error {
                     Text(error).font(.system(size: 11.5)).foregroundStyle(Palette.errorText).textSelection(.enabled)
                 }
             }
             .id("hooks")
-            SettingsSection("Notify me when") {
-                SettingToggle("notify-needs-you", isOn: $notifyNeedsYou)
-                SettingToggle("notify-done", isOn: $notifyDone)
-                if permission.denied {
-                    HStack(spacing: 12) {
-                        Text("Notifications are off for tern in System Settings. macOS also turns them off when its request goes unanswered, and doesn't ask again.")
-                            .font(.system(size: 11.5)).foregroundStyle(Palette.errorText)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer()
-                        Button("Open Notification Settings") { permission.openSystemSettings() }
-                    }
-                    .settingsRow()
-                }
-            }
+            NotificationTable()
             AwaySettings()
             SettingsSection("Sessions") {
                 SettingToggle("resume-agents", isOn: $resumeAgents)
@@ -866,11 +868,13 @@ struct AgentSettings: View {
 }
 
 /// An agent tern integrates with: its mark, version, whether its hooks are set up, and the buttons for both.
-private struct AgentCard: View {
+/// Settings → Agents and the Welcome both show it; hooks change only when its button is clicked.
+struct AgentCard: View {
     let hooks: AgentHooks
     let agent: String
     let updates: UpdateCenter
-    @Environment(SettingsModel.self) private var model
+    /// A search landed on it.
+    var highlighted = false
 
     var body: some View {
         let theme = ThemeStore.shared.theme
@@ -918,13 +922,116 @@ private struct AgentCard: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Palette.sidebar, in: shape)
-        .overlay(shape.strokeBorder(model.focus == "hooks" ? Palette.amber : Palette.border))
+        .overlay(shape.strokeBorder(highlighted ? Palette.amber : Palette.border))
     }
 
     private func versionText(_ version: AgentUpdates.Version?, checking: Bool) -> String {
         guard let version, let installed = version.installed else { return checking ? "Checking version…" : "Not found in PATH" }
         guard version.behind, let latest = version.latest else { return installed }
         return "\(installed) → \(latest)"
+    }
+}
+
+/// What tern tells you about, as a table: a row per agent state, led by its sidebar glyph, with a
+/// column for macOS banners (`notify-needs-you`, `notify-failed`, `notify-done`) and one for
+/// pushes to your phone while you're away (`notify-events`, which ternd reads from the file).
+private struct NotificationTable: View {
+    @AppStorage(Prefs.notifyNeedsYou, store: Prefs.defaults) private var needsYou = true
+    @AppStorage(Prefs.notifyFailed, store: Prefs.defaults) private var failed = true
+    @AppStorage(Prefs.notifyDone, store: Prefs.defaults) private var done = true
+    private let store = ConfigStore.shared
+    private let permission = NotificationPermission.shared
+    @State private var problem: String?
+
+    static let column: CGFloat = 64
+
+    var body: some View {
+        // Read so an edit to the file shows here.
+        let _ = store.revision
+        let phone = !(store.config.all("notify-ntfy").last ?? "").isEmpty
+        SettingsSection("Notify me", footer: "Banners show only for sessions you aren't looking at.") {
+            HStack(alignment: .bottom, spacing: 0) {
+                Spacer(minLength: 12)
+                ColumnHead(title: "Banner")
+                ColumnHead(title: "Phone")
+            }
+            .padding(.bottom, 6)
+            .id(NotifyEvents.key)
+            row("notify-needs-you", "Needs you", status: .needsYou, banner: $needsYou, event: "needs-you", phone: phone)
+            row("notify-failed", "Failed", status: .failed, banner: $failed, event: "failed", phone: phone)
+            row("notify-done", "Done", status: .doneUnread, banner: $done, event: "done", phone: phone)
+            // The Phone column's key, here rather than in its 64pt heading where it can't fit.
+            HStack(spacing: 12) {
+                Text(phone ? "The Phone column picks what ternd pushes while you're away."
+                           : "Phone pushes need an ntfy topic, under While you're away.")
+                    .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                Spacer(minLength: 12)
+                Text(NotifyEvents.key)
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            }
+            .settingsRow()
+            if let problem {
+                Text(problem).font(.system(size: 11.5)).foregroundStyle(Palette.errorText).settingsRow()
+            }
+            if permission.denied {
+                HStack(spacing: 12) {
+                    Text("Notifications are off for tern in System Settings. macOS also turns them off when its request goes unanswered, and doesn't ask again.")
+                        .font(.system(size: 11.5)).foregroundStyle(Palette.errorText)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("Open Notification Settings") { permission.openSystemSettings() }
+                }
+                .settingsRow()
+            } else if permission.notAsked {
+                HStack(spacing: 12) {
+                    Text("macOS hasn't asked whether tern may show banners yet.")
+                        .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Turn On…") { permission.request() }
+                }
+                .settingsRow()
+            }
+        }
+        .onAppear { permission.refresh() }
+    }
+
+    private func row(_ id: String, _ title: String, status: SessionStatus, banner: Binding<Bool>, event: String, phone: Bool) -> some View {
+        HStack(spacing: 0) {
+            HStack(alignment: .top, spacing: 8) {
+                StatusIcon(status: status)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.system(size: 13))
+                    Text(id)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
+            }
+            Spacer(minLength: 12)
+            TernSwitch(isOn: banner)
+                .accessibilityLabel("\(title): banner")
+                .frame(width: Self.column)
+            TernSwitch(isOn: Binding(get: { phone && NotifyEvents.contains(event, in: store.config) }, set: { on in
+                do { try store.write { NotifyEvents.set(event, on, in: &$0) }; problem = nil }
+                catch { problem = "Couldn't save the config file: \(error.localizedDescription)" }
+            }))
+            .disabled(!phone)
+            .accessibilityLabel("\(title): phone")
+            .help(phone ? "Push to your phone while you're away" : "Set an ntfy topic under While you're away first")
+            .frame(width: Self.column)
+        }
+        .settingsRow(id: id)
+    }
+
+    private struct ColumnHead: View {
+        let title: String
+
+        var body: some View {
+            Text(title).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.secondary)
+                .frame(width: NotificationTable.column)
+        }
     }
 }
 

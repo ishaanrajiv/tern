@@ -11,6 +11,10 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     private var paletteHost: NSView?
     private var pickerHost: NSView?
     private var picker: FolderPickerModel?
+    private var welcomeHost: NSView?
+    private var welcome: WelcomeModel?
+    /// ↩ closed the Welcome and may still be held: its repeats mustn't open a folder in the picker.
+    private var welcomeReturnHeld = false
     private var emptyState: NSView?
     private var emptyHost: NSHostingView<EmptyState>?
     private var contentView: NSView?
@@ -23,6 +27,9 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     private var wasRenaming = false
     private let headerLayout = HeaderLayout()
     private let hints = ShortcutHints()
+    private let sidebarMode = SidebarMode()
+    private weak var boardItem: NSToolbarItem?
+    private var boardItemState: (open: Bool, waiting: Bool)?
     private var collapseObservation: NSKeyValueObservation?
     private var saveScheduled = false
     private var savedLayout: ([Project], String?)?
@@ -44,12 +51,14 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     var onSync: (() -> Void)?
 
     private let updates: UpdateCenter
+    private let hooks: AgentHooks
     private let ternBinary: String
 
     init(workspace: Workspace, ternBinary: String, hooks: AgentHooks, usage: AgentUsage, updates: UpdateCenter, windowID: String = "main", restoredFrame: NSRect? = nil) {
         self.windowID = windowID
         self.workspace = workspace
         self.updates = updates
+        self.hooks = hooks
         self.ternBinary = ternBinary
         self.terminalArea = TerminalArea(workspace: workspace, ternBinary: ternBinary)
 
@@ -70,13 +79,14 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         window.delegate = self
         workspace.onWorktreeClosed = { [weak self] path in self?.offerWorktreeRemoval(path) }
 
-        let sidebar = NSHostingController(rootView: SidebarView(workspace: workspace, hooks: hooks, usage: usage, updates: updates, hints: hints, layout: headerLayout, actions: SidebarActions(
+        let sidebar = NSHostingController(rootView: SidebarView(workspace: workspace, hooks: hooks, usage: usage, updates: updates, hints: hints, layout: headerLayout, mode: sidebarMode, actions: SidebarActions(
             newTab: { [weak self] path in self?.newSession { $0.newSession(projectPath: path, cwd: path) } },
             newWorktreeTab: { [weak self] path in self?.newSession { $0.newSession(projectPath: path, cwd: path, worktree: true) } },
             closeFolder: { [weak self] path in self?.closeFolder(path) },
             setUpHooks: { [weak self] in self?.onOpenSettings?() },
             rename: { [weak self] id in self?.rename(tabID: id) },
-            close: { [weak self] id in self?.closeTab(id) }
+            close: { [weak self] id in self?.closeTab(id) },
+            closeBoard: { [weak self] in self?.toggleStatusBoard() }
         )))
         let split = ThemedSplitView()
         split.isVertical = true
@@ -126,7 +136,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         collapseObservation = sidebarItem.observe(\.isCollapsed, options: [.initial, .new]) { [weak self] _, change in
             let collapsed = change.newValue ?? false
             DispatchQueue.main.async {
-                self?.headerLayout.leadingInset = collapsed ? 146 : 0
+                // Traffic lights, then the sidebar, Open Folder and Status Board buttons.
+                self?.headerLayout.leadingInset = collapsed ? 184 : 0
                 self?.terminalArea.leadingPadding = collapsed ? TerminalArea.padding : 0
             }
         }
@@ -157,7 +168,13 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
                 GhosttyApp.shared.applyTheme()
                 self.commands = self.makeCommands()
                 self.updateEmptyState()
-                if self.window?.isKeyWindow == true { NSApp.mainMenu = MenuBuilder.build(commands: self.commands) }
+                // The frontmost main window rebuilds the menu when another window (Settings, the
+                // shortcuts sheet) is key, so a new key works before you click back.
+                let keyIsMain = NSApp.keyWindow?.windowController is MainWindowController
+                let front = NSApp.orderedWindows.first { $0.windowController is MainWindowController }
+                if self.window?.isKeyWindow == true || (!keyIsMain && front === self.window) {
+                    NSApp.mainMenu = MenuBuilder.build(commands: self.commands)
+                }
             }
         }
         applyTheme()
@@ -178,6 +195,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
                 self.modifiersChanged(event.modifierFlags.intersection(.deviceIndependentFlagsMask))
                 return event
             }
+            if self.welcomeKey(event) { return nil }
             // Any key press means the user knows what they want; the hints go.
             self.setHints(nil)
             return event
@@ -209,7 +227,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         withTransaction(transaction) { hints.kind = kind }
     }
 
-    func windowDidResignKey(_ notification: Notification) { setHints(nil); workspace.isActive = false }
+    func windowDidResignKey(_ notification: Notification) { setHints(nil); workspace.isActive = false; updateBoardItem() }
 
     /// The AppKit side of the theme; SwiftUI views read it themselves.
     private func applyTheme() {
@@ -220,6 +238,9 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         contentView?.layer?.backgroundColor = theme.sidebar.cgColor
         (splitController.splitView as? ThemedSplitView)?.needsDisplay = true
         terminalArea.themeChanged()
+        // The board button's dot is drawn in the theme's amber.
+        boardItemState = nil
+        updateBoardItem()
     }
 
     private func measureTitlebar() {
@@ -230,7 +251,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
     func windowDidResize(_ notification: Notification) { measureTitlebar(); onGeometryChanged?() }
     func windowDidMove(_ notification: Notification) { onGeometryChanged?() }
-    func windowDidBecomeKey(_ notification: Notification) { onFocusWindow?() }
+    func windowDidBecomeKey(_ notification: Notification) { onFocusWindow?(); updateBoardItem() }
     func windowDidEnterFullScreen(_ notification: Notification) { measureTitlebar() }
     func windowDidExitFullScreen(_ notification: Notification) { measureTitlebar() }
 
@@ -258,7 +279,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         let focusChanged = focusKey != lastFocusKey || (wasRenaming && !renaming)
         lastFocusKey = focusKey
         wasRenaming = renaming
-        terminalArea.refresh(focus: focusChanged && paletteHost == nil && pickerHost == nil)
+        terminalArea.refresh(focus: focusChanged && paletteHost == nil && pickerHost == nil && welcomeHost == nil)
 
         if let tab {
             window?.title = workspace.title(for: tab)
@@ -277,6 +298,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             window?.close()
         }
         hadTabs = !empty
+        updateBoardItem()
         scheduleSave()
         onSync?()
     }
@@ -303,7 +325,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     // MARK: Toolbar
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.flexibleSpace, .toggleSidebar, .init("new"), .sidebarTrackingSeparator]
+        [.flexibleSpace, .toggleSidebar, .init("new"), .init("board"), .sidebarTrackingSeparator]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -311,18 +333,99 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        if id.rawValue == "board" {
+            let item = NSToolbarItem(itemIdentifier: id)
+            item.label = "Status Board"
+            item.toolTip = ShortcutRegistry.hint("Status Board", "view.statusBoard")
+            item.isBordered = true
+            item.target = self
+            item.action = #selector(statusBoardAction)
+            boardItem = item
+            boardItemState = nil
+            updateBoardItem()
+            return item
+        }
         guard id.rawValue == "new" else { return nil }
         let item = NSToolbarItem(itemIdentifier: id)
         item.image = NSImage(systemSymbolName: "folder.badge.plus", accessibilityDescription: "Open Folder")
         item.label = "Open Folder"
-        item.toolTip = "Open Folder (\(ShortcutRegistry.label("folder.open")))"
+        item.toolTip = ShortcutRegistry.hint("Open Folder", "folder.open")
         item.isBordered = true
         item.target = self
         item.action = #selector(openFolderAction)
         return item
     }
 
+    /// The system's sidebar button never reaches the delegate above; it gets its tooltip here.
+    func toolbarWillAddItem(_ notification: Notification) {
+        guard let item = notification.userInfo?["item"] as? NSToolbarItem else { return }
+        retitle(item)
+    }
+
+    /// Tooltips that name the current keys, read again when a shortcut changes.
+    private func retitle(_ item: NSToolbarItem) {
+        switch item.itemIdentifier {
+        case .toggleSidebar: item.toolTip = ShortcutRegistry.hint("Toggle Sidebar", "view.sidebar")
+        case .init("new"): item.toolTip = ShortcutRegistry.hint("Open Folder", "folder.open")
+        case .init("board"): boardItemState = nil; updateBoardItem()
+        default: break
+        }
+    }
+
     @objc private func openFolderAction() { toggleFolderPicker() }
+    @objc private func statusBoardAction() { toggleStatusBoard() }
+
+    /// The Status Board in place of the folders, or back. With the sidebar hidden it shows the
+    /// sidebar with the board in it rather than turning the board off out of sight.
+    private func toggleStatusBoard() {
+        guard let item = splitController.splitViewItems.first else { return }
+        if item.isCollapsed {
+            sidebarMode.board = true
+            splitController.toggleSidebar(nil)
+        } else {
+            withAnimation(Motion.animation()) { sidebarMode.board.toggle() }
+        }
+        updateBoardItem()
+    }
+
+    /// The board's button: filled while the board is open, with an amber dot while a tab that
+    /// isn't muted needs you.
+    private func updateBoardItem() {
+        guard let item = boardItem else { return }
+        let state = (open: sidebarMode.board, waiting: workspace.needsYouCount > 0)
+        if let last = boardItemState, last == state { return }
+        boardItemState = state
+        item.image = Self.boardImage(open: state.open, waiting: state.waiting)
+        item.toolTip = ShortcutRegistry.hint(state.open ? "Show Folders" : "Status Board", "view.statusBoard")
+            + (state.waiting ? "\nSomething needs you" : "")
+    }
+
+    /// The board icon with its dot, drawn wherever AppKit draws it: made outside the main actor,
+    /// so it reads nothing of the app's state.
+    nonisolated private static func dotted(_ symbol: NSImage, size: NSSize, dot: CGFloat, amber: NSColor) -> (NSRect) -> Bool {
+        { rect in
+            symbol.draw(in: NSRect(origin: .zero, size: size))
+            amber.setFill()
+            NSBezierPath(ovalIn: NSRect(x: rect.maxX - dot, y: rect.maxY - dot, width: dot, height: dot)).fill()
+            return true
+        }
+    }
+
+    static func boardImage(open: Bool, waiting: Bool) -> NSImage? {
+        let name = open ? "rectangle.grid.1x2.fill" : "rectangle.grid.1x2"
+        guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: "Status Board") else { return nil }
+        guard waiting else { return symbol }
+        // A template image can't keep the amber, so draw the symbol in the toolbar's ink and the
+        // dot over its corner. The ink follows light and dark as it draws; the amber is the theme's now.
+        let tinted = symbol.withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [.secondaryLabelColor])) ?? symbol
+        let dot: CGFloat = 6
+        let size = NSSize(width: symbol.size.width + dot / 2, height: symbol.size.height + dot / 2)
+        let image = NSImage(size: size, flipped: false,
+                            drawingHandler: dotted(tinted, size: symbol.size, dot: dot, amber: ThemeStore.shared.theme.amber))
+        image.isTemplate = false
+        image.accessibilityDescription = "Status Board, something needs you"
+        return image
+    }
 
     /// ⌘T: a tab in the current folder, or the picker when there's no folder yet.
     private func newTab(worktree: Bool? = nil) {
@@ -376,6 +479,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             },
             Command("app.settings") { [weak self] in self?.onOpenSettings?() },
             Command("settings.quick") { [weak self] in self?.showQuickSettings() },
+            Command("app.welcome") { [weak self] in self?.showWelcome() },
             Command("help.shortcuts") { [weak self] in
                 self?.showWorkflow(title: "Keyboard Shortcuts", view: ShortcutSheet { [weak self] in self?.workflowWindow?.close() })
             },
@@ -399,6 +503,16 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             Command("folder.browse") { [weak self] in self?.browseForFolder() },
             Command("pane.splitRight") { w.split(.horizontal) },
             Command("pane.splitDown") { w.split(.vertical) },
+            Command("tab.markUnread") {
+                if let tab = w.selectedTab { w.markUnread(tab.id) }
+            },
+            {
+                let mute = Command("tab.mute") {
+                    if let tab = w.selectedTab { w.setMuted(tab.id, !tab.muted) }
+                }
+                mute.currentTitle = { w.selectedTab?.muted == true ? "Unmute Tab" : "Mute Tab" }
+                return mute
+            }(),
             Command("tab.rename") { [weak self] in
                 if let id = w.selectedTabID { self?.rename(tabID: id) }
             },
@@ -444,6 +558,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             Command("view.sidebar") { [weak self] in
                 self?.splitController.toggleSidebar(nil)
             },
+            Command("view.statusBoard") { [weak self] in self?.toggleStatusBoard() },
             Command("tab.moveEarlier") { w.shiftTab(-1) },
             Command("tab.moveLater") { w.shiftTab(1) },
             Command("pane.swapPrevious") { w.swapPane(-1) },
@@ -529,9 +644,11 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         ] : [])
     }
 
-    /// The empty card names the Open Folder shortcut as it's currently bound.
+    /// The empty card names the Open Folder shortcut as it's currently bound, and steps back
+    /// while the picker is over it. Toolbar tooltips follow the same bindings.
     private func updateEmptyState() {
-        emptyHost?.rootView = EmptyState(shortcut: ShortcutRegistry.label("folder.open"))
+        emptyHost?.rootView = EmptyState(shortcut: ShortcutRegistry.label("folder.open"), quiet: pickerHost != nil)
+        for item in window?.toolbar?.items ?? [] { retitle(item) }
     }
 
     // MARK: Palette
@@ -548,19 +665,19 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             return
         }
         closeFolderPicker()
+        removeWelcome()
         guard let contentView = window?.contentView else { return }
         var items = commands.filter(\.inPalette).map { c in
-            PaletteItem(title: c.title, subtitle: "", shortcut: c.shortcutLabel, symbol: c.symbol, action: c.action)
+            PaletteItem(title: c.title, subtitle: "", shortcut: c.shortcutLabel, symbol: c.symbol, action: c.action,
+                        commandID: ShortcutRegistry.spec(c.id) == nil ? nil : c.id)
         }
         let tabs = workspace.allTabs
         let sessions = paletteSessions?() ?? tabs.map { tab in
             let s = workspace.sessions[tab.focusedPane]
-            let title = workspace.title(for: tab)
             let folder = workspace.project(containing: tab.id)?.name
             let where_ = [folder, workspace.strayCwd(tab), s?.branch].compactMap { $0 }.joined(separator: " · ")
-            return PaletteItem(
-                title: title, subtitle: where_,
-                shortcut: "",
+            return PaletteItem.session(
+                tab, in: workspace, subtitle: where_,
                 symbol: Workspace.agents.contains(s?.process ?? "") ? "sparkles" : "terminal",
                 action: { [weak self] in self?.workspace.select(tab.id) })
         }
@@ -596,6 +713,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     func showFolderPicker() {
         guard pickerHost == nil, let contentView = window?.contentView else { return }
         if paletteHost != nil { closePalette() }
+        removeWelcome()
         let model = FolderPickerModel(workspace: workspace)
         model.onDismiss = { [weak self] in self?.closeFolderPicker() }
         model.onOpen = { [weak self] path, worktree in
@@ -614,6 +732,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         contentView.addSubview(host)
         pickerHost = host
         picker = model
+        updateEmptyState()
     }
 
     private func closeFolderPicker() {
@@ -621,8 +740,72 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         pickerHost?.removeFromSuperview()
         pickerHost = nil
         picker = nil
+        updateEmptyState()
         lastFocusKey = ""
         sync()
+    }
+
+    // MARK: Welcome
+
+    /// The Welcome, over the content as the picker is. Closing it opens the picker when the
+    /// window has no tabs yet, as launch would have.
+    func showWelcome() {
+        guard welcomeHost == nil, let contentView = window?.contentView else { return }
+        if paletteHost != nil { closePalette() }
+        closeFolderPicker()
+        let model = WelcomeModel()
+        model.onClose = { [weak self] in
+            guard let self else { return }
+            self.removeWelcome()
+            if self.workspace.allTabs.isEmpty { self.showFolderPicker() }
+        }
+        let host = NSHostingView(rootView: WelcomeView(model: model, hooks: hooks, updates: updates))
+        window?.makeFirstResponder(nil)
+        host.frame = contentView.bounds
+        host.autoresizingMask = [.width, .height]
+        contentView.addSubview(host)
+        welcomeHost = host
+        welcome = model
+    }
+
+    private func removeWelcome() {
+        guard let host = welcomeHost else { return }
+        Motion.animate(0.12, { host.animator().alphaValue = 0 }) { host.removeFromSuperview() }
+        welcomeHost = nil
+        welcome = nil
+        lastFocusKey = ""
+        sync()
+    }
+
+    /// ↩ continues and Esc closes while the Welcome is up; it has no field to take them. ⌘W
+    /// closes only the card. Another ⌘ or ⌃ key closes it and goes on to its command, so nothing
+    /// changes out of sight behind the card.
+    private func welcomeKey(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, event.window === window else { return false }
+        if welcomeReturnHeld {
+            if event.isARepeat, event.keyCode == 36 || event.keyCode == 76 { return true }
+            welcomeReturnHeld = false
+        }
+        guard let welcome else { return false }
+        let mods = event.modifierFlags.intersection([.command, .control, .option])
+        if mods == .command, event.charactersIgnoringModifiers?.lowercased() == "w" {
+            if !event.isARepeat { welcome.close() }
+            return true
+        }
+        guard mods.isEmpty else {
+            if !mods.isDisjoint(with: [.command, .control]) { removeWelcome() }
+            return false
+        }
+        switch event.keyCode {
+        // A held key doesn't run through the steps and into the folder picker.
+        case 36, 76:
+            guard !event.isARepeat else { return true }
+            if welcome.isLast { welcomeReturnHeld = true }
+            welcome.next()
+        case 53: if !event.isARepeat { welcome.close() }
+        default: return false
+        }
+        return true
     }
 
     // MARK: Actions
@@ -651,6 +834,11 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     private func rename(tabID: String) {
         guard let tab = workspace.allTabs.first(where: { $0.id == tabID }) else { return }
         if splitController.splitViewItems.first?.isCollapsed == true { splitController.toggleSidebar(nil) }
+        // The name is edited in the tab's sidebar row, which the Status Board hides.
+        if sidebarMode.board {
+            sidebarMode.board = false
+            updateBoardItem()
+        }
         if let project = workspace.projects.first(where: { $0.tabs.contains { $0.id == tab.id } }), project.collapsed {
             workspace.setCollapsed(project.path, false)
         }
@@ -789,8 +977,10 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 }
 
 /// The card shown with no tabs: tern's mark, dimmed with its cursor lit, and the way to start.
+/// With the folder picker open over it, only the card stays, so the hint isn't said twice.
 private struct EmptyState: View {
     var shortcut = ""
+    var quiet = false
 
     var body: some View {
         VStack(spacing: 14) {
@@ -802,13 +992,7 @@ private struct EmptyState: View {
                     .foregroundStyle(.secondary)
                 if !shortcut.isEmpty {
                     HStack(spacing: 6) {
-                        Text(shortcut)
-                            .font(.system(size: 11).monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 5)
-                            .frame(height: 18)
-                            .background(Palette.chip, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(Palette.border))
+                        KeyCaps(label: shortcut)
                         Text("open a folder")
                     }
                     .font(.system(size: 12.5))
@@ -816,12 +1000,10 @@ private struct EmptyState: View {
                 }
             }
         }
+        .opacity(quiet ? 0 : 1)
+        .accessibilityHidden(quiet)
+        .animation(Motion.animation(), value: quiet)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .overlay(alignment: .bottom) {
-            Wordmark(height: 13)
-                .foregroundStyle(.tertiary)
-                .padding(.bottom, 22)
-        }
         .background {
             let card = RoundedRectangle(cornerRadius: PaneCard.radius, style: .continuous)
             card.fill(Palette.terminal).overlay(card.strokeBorder(Palette.border))

@@ -7,6 +7,8 @@ struct SidebarActions {
     var setUpHooks: () -> Void
     var rename: (String) -> Void
     var close: (String) -> Void
+    /// Back from the Status Board to the folders.
+    var closeBoard: () -> Void = {}
 }
 
 /// Number badges shown while ⌘ (folders) or ⌃⌘ (tabs) is held.
@@ -16,7 +18,8 @@ final class ShortcutHints {
     var kind: Kind?
 }
 
-/// A header per folder, its tabs under it: status (the agent's logo for an agent), name, age.
+/// A header per folder, its tabs under it: status (the agent's logo for an agent), name, and
+/// the age of what wants you. Or, with the Status Board on, every tab that wants attention.
 struct SidebarView: View {
     @Bindable var workspace: Workspace
     let hooks: AgentHooks
@@ -24,6 +27,7 @@ struct SidebarView: View {
     let updates: UpdateCenter
     let hints: ShortcutHints
     let layout: HeaderLayout
+    let mode: SidebarMode
     let actions: SidebarActions
     @AppStorage(Prefs.hooksPromptDismissed, store: Prefs.defaults) private var hooksPromptDismissed = false
     // Read so a change in Settings re-sorts the sidebar.
@@ -33,24 +37,32 @@ struct SidebarView: View {
         // Status depends on how long a session has been quiet, so re-evaluate every second.
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let manual = folderOrder == FolderOrder.manual.rawValue
-            ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    let current = workspace.currentProject?.path
-                    ForEach(Array(workspace.orderedProjects.enumerated()), id: \.element.id) { index, project in
-                        FolderSection(workspace: workspace, project: project, now: context.date,
-                                      reorderable: manual, actions: actions,
-                                      folderHint: hints.kind == .folders && index < 9 ? index + 1 : nil,
-                                      tabHints: hints.kind == .tabs && project.path == current)
+            Group {
+                if mode.board {
+                    StatusBoard(workspace: workspace, now: context.date, layout: layout, close: actions.closeBoard)
+                        .transition(.opacity)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 22) {
+                            let current = workspace.currentProject?.path
+                            ForEach(Array(workspace.orderedProjects.enumerated()), id: \.element.id) { index, project in
+                                FolderSection(workspace: workspace, project: project, now: context.date,
+                                              reorderable: manual, actions: actions,
+                                              folderHint: hints.kind == .folders && index < 9 ? index + 1 : nil,
+                                              tabHints: hints.kind == .tabs && project.path == current)
+                            }
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.top, layout.titlebarHeight + 6)
+                        .padding(.bottom, 16)
+                        // Full width even with no folders, or the sidebar shrinks to its padding.
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    .scrollIndicators(.never)
+                    .transition(.opacity)
                 }
-                .padding(.horizontal, 8)
-                .padding(.top, layout.titlebarHeight + 6)
-                .padding(.bottom, 16)
-                // Full width even with no folders, or the sidebar shrinks to its padding.
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .scrollIndicators(.never)
             // Clear the titlebar with padding, not the safe area: with the safe-area inset, rows
             // were drawn a titlebar lower than where clicks and hovers landed.
             .ignoresSafeArea(.container, edges: .top)
@@ -142,6 +154,8 @@ private struct FolderSection: View {
                         }
                         .contextMenu {
                             Button("Rename…") { actions.rename(tab.id) }
+                            Button("Mark as Unread") { workspace.markUnread(tab.id) }
+                            Button(tab.muted ? "Unmute Tab" : "Mute Tab") { workspace.setMuted(tab.id, !tab.muted) }
                             Menu("Move to Folder") {
                                 // Only folders on the same machine: the tab's sessions stay where they run.
                                 ForEach(workspace.projects.filter { $0.host == project.host }) { folder in
@@ -216,7 +230,7 @@ private struct FolderHeader: View {
                         .background(Palette.selection, in: RoundedRectangle(cornerRadius: 5))
                 }
                 .buttonStyle(.plain)
-                .help("New tab in \(project.name) (\(ShortcutRegistry.label("tab.new")))")
+                .shortcutHelp("New Tab in \(project.name)", "tab.new")
             }
         }
         .padding(.horizontal, 8)
@@ -303,6 +317,13 @@ private struct TabRow: View {
                     .foregroundStyle(.tertiary)
                     .help("\(tab.root.panes.count) panes")
             }
+            if tab.muted {
+                Image(systemName: "bell.slash")
+                    .font(.system(size: 9))
+                    .foregroundStyle(.tertiary)
+                    .help("Muted: no notifications")
+                    .accessibilityLabel("Muted")
+            }
             Spacer(minLength: 4)
             if let hint {
                 KeyBadge(text: hint)
@@ -317,7 +338,7 @@ private struct TabRow: View {
                 }
                 .buttonStyle(.plain)
                 .frame(minWidth: 22, alignment: .trailing)
-                .help("Close tab (\(ShortcutRegistry.label("tab.close")))")
+                .shortcutHelp("Close Tab", "tab.close")
             } else if let progress {
                 ProgressRing(progress: progress, color: working)
                     .frame(width: 12, height: 12)
@@ -328,10 +349,11 @@ private struct TabRow: View {
                     .frame(width: 12, height: 12)
                     .frame(minWidth: 22, alignment: .trailing)
                     .help(status.label)
-            } else {
-                Text(relativeAge(workspace.lastActivity(tab), now: now))
+            } else if emphasized {
+                // The age only when it tells you something: how long it has waited, failed or sat unread.
+                Text(relativeAge(workspace.attentionSince(tab), now: now))
                     .font(.system(size: 11, weight: status == .needsYou ? .semibold : .regular).monospacedDigit())
-                    .foregroundStyle(status == .needsYou ? amber : status == .working ? working : ink2)
+                    .foregroundStyle(status == .needsYou ? amber : ink2)
                     .frame(minWidth: 22, alignment: .trailing)
             }
         }

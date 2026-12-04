@@ -81,8 +81,8 @@ private final class DimView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
-/// The line at the top of a pane: its status glyph, what runs there and where, and (on hover
-/// or focus) split and close.
+/// The line at the top of a pane: its status glyph, what runs there and where, and split and
+/// close (dimmed while the pane has focus, full on hover).
 struct PaneHeader: View {
     let workspace: Workspace
     let pane: String
@@ -113,19 +113,23 @@ struct PaneHeader: View {
                         .help("\(agentName(opener)) opened this pane")
                 }
                 if let place = place(s) {
+                    // The middle goes first, keeping where it starts and the folder it ends in.
                     Text(place)
                         .font(.system(size: 11.5))
                         .foregroundStyle(.tertiary)
                         .lineLimit(1)
-                        .truncationMode(.head)
+                        .truncationMode(.middle)
                 }
                 Spacer(minLength: 4)
-                if hovering || focused {
+                // Quiet while the pane merely has focus, full under the pointer.
+                let chrome = hovering ? 1 : focused ? 0.45 : 0
+                if chrome > 0 {
                     HStack(spacing: 2) {
-                        PaneButton(symbol: "rectangle.split.2x1", help: "Split right") { split(.horizontal) }
-                        PaneButton(symbol: "rectangle.split.1x2", help: "Split down") { split(.vertical) }
-                        PaneButton(symbol: "xmark", help: "Close pane") { close() }
+                        PaneButton(symbol: "rectangle.split.2x1", help: ShortcutRegistry.hint("Split Right", "pane.splitRight")) { split(.horizontal) }
+                        PaneButton(symbol: "rectangle.split.1x2", help: ShortcutRegistry.hint("Split Down", "pane.splitDown")) { split(.vertical) }
+                        PaneButton(symbol: "xmark", help: ShortcutRegistry.hint("Close Pane", "pane.close")) { close() }
                     }
+                    .opacity(chrome)
                     .transition(.opacity)
                 }
             }
@@ -134,24 +138,50 @@ struct PaneHeader: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
             .onTapGesture { workspace.focus(pane: pane) }
-            .animation(.easeOut(duration: 0.16), value: hovering || focused)
+            .animation(.easeOut(duration: 0.16), value: hovering ? 2 : focused ? 1 : 0)
         }
         .onHover { hovering = $0 }
         .themedText()
     }
 
-    /// "Claude Code", "npm run dev", "zsh".
     private func name(_ s: SessionInfo?, agent: String?) -> String {
-        if let given = workspace.name(pane: pane) { return given }
+        let panes = workspace.allTabs.first { $0.root.panes.contains(pane) }?.root.panes.count ?? 1
+        return PaneLabel.title(given: workspace.name(pane: pane), panes: panes, agent: agent, session: s)
+    }
+
+    /// Where the pane is, unless that's its folder's root, which the breadcrumb already says.
+    private func place(_ s: SessionInfo?) -> String? {
+        if let remote = workspace.remote(for: pane) { return remote.host + ":" + remote.directory }
+        guard let s, let cwd = s.cwd, !workspace.isAtRoot(pane: pane) else { return nil }
+        guard let host = s.host else { return PaneLabel.place(cwd, home: NSHomeDirectory()) }
+        return host + ":" + PaneLabel.place(cwd, home: Device.home(host))
+    }
+}
+
+/// The words a pane's header shows, apart from the view so tests can read them.
+enum PaneLabel {
+    /// A name given to a pane (`tern tab --name`) tells splits apart. A tab's only pane leaves
+    /// that name to the sidebar and breadcrumb and says what runs: "Claude Code", "npm run dev", "zsh".
+    static func title(given: String?, panes: Int, agent: String?, session s: SessionInfo?) -> String {
+        if panes > 1, let given, !given.isEmpty { return given }
         if let agent { return agentName(agent) }
         guard let s else { return "Starting…" }
         if !Workspace.shells.contains(s.process), let command = s.command, !command.isEmpty { return command }
         return s.process
     }
 
-    private func place(_ s: SessionInfo?) -> String? {
-        if let remote = workspace.remote(for: pane) { return remote.host + ":" + remote.directory }
-        return s?.place
+    /// A path as the header shows it: home as `~`, and macOS's `/private/tmp` and `/private/var`
+    /// as the `/tmp` and `/var` people type.
+    nonisolated static func place(_ path: String, home: String?) -> String {
+        var p = path
+        if let home, home != "/" {
+            if p == home { return "~" }
+            if p.hasPrefix(home + "/") { p = "~" + p.dropFirst(home.count) }
+        }
+        for real in ["/private/tmp", "/private/var"] where p == real || p.hasPrefix(real + "/") {
+            return String(p.dropFirst("/private".count))
+        }
+        return p
     }
 }
 

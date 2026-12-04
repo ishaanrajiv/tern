@@ -57,7 +57,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.servicesProvider = self
         openMonitor = AppOpenMonitor { [weak self] request in self?.open(request) }
         for request in pendingOpens { open(request) }; pendingOpens = []
-        if let controller = mainWindow, controller.workspace.allTabs.isEmpty { controller.showFolderPicker() }
+        if let controller = mainWindow {
+            // The Welcome first, once; it opens the picker as it closes if there's no folder yet.
+            if WelcomeModel.showsAtLaunch(environment: ProcessInfo.processInfo.environment, defaults: Prefs.defaults) {
+                Prefs.defaults.set(true, forKey: Prefs.welcomeSeen)
+                controller.showWelcome()
+            } else if controller.workspace.allTabs.isEmpty {
+                controller.showFolderPicker()
+            }
+        }
         updates.confirmRestart = { [weak self] restart in self?.mainWindow?.confirmDaemonRestart(force: true, then: restart) }
         updates.onError = { [weak self] title, detail in self?.mainWindow?.showError(title, detail) }
         updates.openSettings = { [weak self] in self?.openSettings(pane: SettingsWindowController.updatesPane) }
@@ -95,9 +103,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.paletteSessions = { [weak self] in
             self?.windows.enumerated().flatMap { index, owner in
                 owner.workspace.allTabs.map { tab in
-                    PaletteItem(title: owner.workspace.title(for: tab),
+                    PaletteItem.session(tab, in: owner.workspace,
                         subtitle: (owner.workspace.project(containing: tab.id)?.name ?? "") + " · Window \(index + 1)",
-                        shortcut: "", symbol: "terminal", action: { [weak owner] in
+                        action: { [weak owner] in
                             owner?.workspace.select(tab.id); owner?.showWindow(nil); owner?.window?.makeKeyAndOrderFront(nil)
                         })
                 }

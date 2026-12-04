@@ -181,6 +181,8 @@ enum ShortcutRegistry {
         spec("pane.splitRight", "Split Right", .panes, "File", KeyBinding("d", cmd)),
         spec("pane.splitDown", "Split Down", .panes, "File", KeyBinding("d", shiftCmd)),
         spec("tab.rename", "Rename Tab…", .tabs, "File", KeyBinding("r", cmd)),
+        spec("tab.markUnread", "Mark as Unread", .tabs, "File", KeyBinding("u", optCmd)),
+        spec("tab.mute", "Mute Tab", .tabs, "File"),
         spec("pane.close", "Close Pane", .panes, "File", KeyBinding("w", cmd)),
         spec("tab.close", "Close Tab", .tabs, "File", KeyBinding("w", shiftCmd)),
         spec("folder.close", "Close Folder", .folders, "File", KeyBinding("w", optCmd)),
@@ -205,6 +207,8 @@ enum ShortcutRegistry {
 
         spec("palette.toggle", "Command Palette", .app, "View", KeyBinding("p", shiftCmd), inPalette: false),
         spec("view.sidebar", "Toggle Sidebar", .view, "View", KeyBinding("s", ctrlCmd), KeyBinding("\\", cmd)),
+        // ⌘J and ⇧⌘J go to the next tab that needs you; ⌥ shows them all at once.
+        spec("view.statusBoard", "Status Board", .view, "View", KeyBinding("j", optCmd)),
         spec("pane.swapPrevious", "Swap Pane with Previous", .panes, "View", KeyBinding("[", ctrlCmd)),
         spec("pane.swapNext", "Swap Pane with Next", .panes, "View", KeyBinding("]", ctrlCmd)),
         spec("pane.toNewTab", "Move Pane to New Tab", .panes, "View"),
@@ -249,6 +253,7 @@ enum ShortcutRegistry {
         spec("window.fullScreen", "Enter Full Screen", .standard, "Window", KeyBinding("f", ctrlCmd), locked: true),
 
         spec("help.shortcuts", "Keyboard Shortcuts", .app, "Help", KeyBinding("/", cmd)),
+        spec("app.welcome", "Welcome to tern", .app, "Help"),
     ]
 
     /// Keys macOS or a window keeps for itself, which no command may take.
@@ -284,6 +289,8 @@ enum ShortcutRegistry {
     static let defaults = Dictionary(uniqueKeysWithValues: specs.map { ($0.id, $0.defaults) })
 
     static func spec(_ id: String) -> ShortcutSpec? { byID[id] }
+    /// The command a cheat sheet row or an override line names by title.
+    static func spec(titled title: String) -> ShortcutSpec? { byTitle[title] }
 
     /// The bindings in effect: defaults with the user's valid overrides.
     private(set) static var bindings: [String: [KeyBinding]] = resolve(TerminalPreferences.current.shortcuts).bindings
@@ -395,6 +402,8 @@ enum ShortcutRegistry {
     static let docRows: [(action: String, ids: [String])] = [
         ("Command palette and session search across windows", ["palette.toggle"]),
         ("Next / previous tab needing attention", ["attention.next", "attention.previous"]),
+        ("Status Board: every tab that wants attention", ["view.statusBoard"]),
+        ("Mark the tab as unread", ["tab.markUnread"]),
         ("Open a folder / new window", ["folder.open", "window.new"]),
         ("Browse for a folder in Finder", ["folder.browse"]),
         ("Connect over SSH", ["remote.ssh"]),
@@ -460,7 +469,8 @@ enum ShortcutRegistry {
     /// The cheat sheet's sections: every bound command by category, in registry order, with
     /// Folder 1–9 and Tab 1–9 on one row each while they keep a uniform sequence (an override
     /// lists each one on its own). macOS's standard items are left out.
-    static func cheatSheet(_ bindings: [String: [KeyBinding]] = bindings, globalHotkey: Bool = false) -> [Section] {
+    /// With `unbound`, commands without a key are listed too, with no keys.
+    static func cheatSheet(_ bindings: [String: [KeyBinding]] = bindings, globalHotkey: Bool = false, unbound: Bool = false) -> [Section] {
         ShortcutSpec.Category.allCases.filter { $0 != .standard }.compactMap { category -> Section? in
             var rows: [Section.Row] = []
             for spec in specs where spec.category == category && !spec.reserved && !spec.locked {
@@ -471,7 +481,10 @@ enum ShortcutRegistry {
                     continue
                 }
                 let found = keys(spec.id, in: bindings)
-                guard let primary = found.primary else { continue }
+                guard let primary = found.primary else {
+                    if unbound { rows.append(Section.Row(title: spec.title, keys: [])) }
+                    continue
+                }
                 rows.append(Section.Row(title: spec.title, keys: [primary] + found.aliases))
             }
             return rows.isEmpty ? nil : Section(category: category, rows: rows)

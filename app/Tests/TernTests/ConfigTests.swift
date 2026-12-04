@@ -11,7 +11,7 @@ final class ConfigTests: XCTestCase {
     private func store(_ text: String? = nil) throws -> (store: ConfigStore, defaults: UserDefaults, url: URL) {
         let name = "tern-config-tests-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!
-        defaults.register(defaults: [Prefs.notifyDone: true, Prefs.theme: Theme.defaultID, Prefs.repoRoots: "~/dev"])
+        defaults.register(defaults: [Prefs.notifyDone: true, Prefs.notifyFailed: true, Prefs.theme: Theme.defaultID, Prefs.repoRoots: "~/dev"])
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(name)
         addTeardownBlock {
             UserDefaults.standard.removePersistentDomain(forName: name)
@@ -164,6 +164,75 @@ final class ConfigTests: XCTestCase {
         XCTAssertTrue(next.files.isEmpty)
     }
 
+    /// `notify-failed` is newer than `notify-done`, which used to cover failures: someone who had
+    /// turned that off keeps failures quiet too, once, and the file says so.
+    func testNotifyFailedStartsFromNotifyDone() throws {
+        let (store, defaults, url) = try store("notify-done = false\n")
+        store.reload(force: true)
+        store.migrateNotifyFailed()
+        XCTAssertFalse(defaults.bool(forKey: Prefs.notifyFailed))
+        XCTAssertEqual(read(url), "notify-done = false\nnotify-failed = false\n")
+        store.reload(force: true)
+        XCTAssertFalse(defaults.bool(forKey: Prefs.notifyFailed), "the file keeps it off")
+
+        // Only once: a line removed afterwards goes back to the default and isn't added again.
+        try ConfigStore.writePrivate(Data("notify-done = false\n".utf8), to: url)
+        store.reload()
+        store.migrateNotifyFailed()
+        XCTAssertTrue(defaults.bool(forKey: Prefs.notifyFailed))
+        XCTAssertEqual(read(url), "notify-done = false\n")
+    }
+
+    func testNotifyFailedDefaultsOnAndAnExplicitValueWins() throws {
+        let (fresh, freshDefaults, freshURL) = try store("")
+        fresh.reload(force: true)
+        fresh.migrateNotifyFailed()
+        XCTAssertTrue(freshDefaults.bool(forKey: Prefs.notifyFailed))
+        XCTAssertEqual(read(freshURL), "", "nothing to write for the default")
+
+        let (given, givenDefaults, givenURL) = try store("notify-done = false\nnotify-failed = true\n")
+        given.reload(force: true)
+        given.migrateNotifyFailed()
+        XCTAssertTrue(givenDefaults.bool(forKey: Prefs.notifyFailed))
+        XCTAssertFalse(givenDefaults.bool(forKey: Prefs.notifyDone))
+        XCTAssertEqual(read(givenURL), "notify-done = false\nnotify-failed = true\n")
+
+        // Settings' Failed switch writes its own line.
+        givenDefaults.set(false, forKey: Prefs.notifyFailed)
+        given.flush()
+        XCTAssertEqual(read(givenURL), "notify-done = false\nnotify-failed = false\n")
+    }
+
+    /// The Phone column edits `notify-events`, which ternd reads: absent means needs-you, done and
+    /// failed; an empty value would mean the same, so none is written `none`.
+    func testPhoneColumnEditsNotifyEvents() {
+        var file = ConfigText("# mine\n")
+        XCTAssertEqual(NotifyEvents.parse(nil), ["needs-you", "done", "failed"])
+        XCTAssertTrue(NotifyEvents.contains("done", in: file))
+
+        NotifyEvents.set("done", false, in: &file)
+        XCTAssertEqual(file.text, "# mine\nnotify-events = needs-you, failed\n")
+        XCTAssertFalse(NotifyEvents.contains("done", in: file))
+        NotifyEvents.set("needs-you", false, in: &file)
+        NotifyEvents.set("failed", false, in: &file)
+        XCTAssertEqual(file.all("notify-events"), ["none"])
+        XCTAssertEqual(NotifyEvents.parse("none"), [])
+        for event in ["failed", "done", "needs-you"] { NotifyEvents.set(event, true, in: &file) }
+        XCTAssertEqual(file.text, "# mine\n", "all three is the default, so the key goes")
+
+        // Events Settings doesn't show stay listed.
+        var custom = ConfigText("notify-events = command-failed, needs-you\n")
+        NotifyEvents.set("needs-you", false, in: &custom)
+        XCTAssertEqual(custom.all("notify-events"), ["command-failed"])
+        NotifyEvents.set("done", true, in: &custom)
+        XCTAssertEqual(custom.all("notify-events"), ["done, command-failed"])
+        NotifyEvents.set("done", false, in: &custom)
+        NotifyEvents.set("needs-you", true, in: &custom)
+        NotifyEvents.set("failed", true, in: &custom)
+        NotifyEvents.set("done", true, in: &custom)
+        XCTAssertEqual(custom.all("notify-events"), ["needs-you, done, failed, command-failed"], "not the default, so it stays")
+    }
+
     func testTheReadmeExampleHasNoProblems() throws {
         let url = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -208,5 +277,38 @@ final class ConfigTests: XCTestCase {
         XCTAssertEqual(Set(after.presets.map(\.name)), ["API", "../web: dev", "Later"])
         XCTAssertFalse(after.presets.contains { $0.id == b.id })
         XCTAssertEqual(after.unreadable, ["broken.json"])
+    }
+}
+
+/// Writes start from the file on disk, and never from a file they couldn't read.
+extension ConfigTests {
+    func testAWriteKeepsAnEditorsNewerLines() throws {
+        let (store, _, url) = try store("theme = paper\n")
+        store.reload(force: true)
+        // An editor saves; the watcher hasn't told the store yet.
+        try ConfigStore.writePrivate(Data("theme = paper\non-done = say hi\n".utf8), to: url)
+        try store.write { $0.set("notify-events", ["none"]) }
+        XCTAssertEqual(read(url), "theme = paper\non-done = say hi\nnotify-events = none\n")
+    }
+
+    func testAWriteRefusesAFileItCantRead() throws {
+        let (store, _, url) = try store("theme = paper\n")
+        store.reload(force: true)
+        // Saved as UTF-16 by an editor: unreadable as UTF-8, and not to be replaced.
+        let utf16 = try XCTUnwrap("theme = paper\non-done = say hi\n".data(using: .utf16))
+        try ConfigStore.writePrivate(utf16, to: url)
+        XCTAssertThrowsError(try store.write { $0.set("notify-events", ["none"]) })
+        XCTAssertEqual(try Data(contentsOf: url), utf16)
+    }
+
+    func testFailuresFollowNotifyDoneUntilTheirLineIsWritten() throws {
+        let (store, defaults, _) = try store("notify-done = false\n")
+        store.reload(force: true)
+        // The one-time write hasn't happened (say, a read-only file): failures stay quiet.
+        XCTAssertFalse(store.notifiesFailures)
+        store.migrateNotifyFailed()
+        XCTAssertFalse(store.notifiesFailures)
+        defaults.set(true, forKey: Prefs.notifyFailed)
+        XCTAssertTrue(store.notifiesFailures, "after that, the Failed switch decides")
     }
 }

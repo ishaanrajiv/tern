@@ -143,6 +143,89 @@ struct TerminalPreferences: Codable, Equatable {
     }
 }
 
+/// A few lines of terminal in the draft's font, size and cursor style, in the theme's terminal
+/// colours, so a change shows before it's saved. Sizes past what fits are drawn at the largest
+/// that does.
+struct TerminalSample: View {
+    let font: String
+    let size: Double
+    let cursor: String
+
+    static let sizes = 6.0...24.0
+
+    /// The family, as Ghostty looks it up; the system's monospaced font for the default or a
+    /// name macOS doesn't know.
+    static func font(_ family: String, size: Double) -> NSFont {
+        let size = CGFloat(size.isFinite ? min(max(size, sizes.lowerBound), sizes.upperBound) : 13)
+        let name = family.trimmingCharacters(in: .whitespaces)
+        if !name.isEmpty {
+            if let font = NSFontManager.shared.font(withFamily: name, traits: [], weight: 5, size: size) { return font }
+            if let font = NSFont(name: name, size: size) { return font }
+        }
+        return NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+    }
+
+    /// An ANSI colour from the theme, or `fallback` for the Ghostty theme, whose colours tern doesn't hold.
+    private static func ansi(_ colors: Theme.TerminalColors?, _ i: Int, _ fallback: NSColor) -> Color {
+        Color(nsColor: colors.map { NSColor(hex: $0.palette[i]) } ?? fallback)
+    }
+
+    var body: some View {
+        let theme = ThemeStore.shared.theme
+        let colors = theme.terminalColors
+        let fg = Color(nsColor: colors.map { NSColor(hex: $0.foreground) } ?? theme.text)
+        let dim = Self.ansi(colors, 8, theme.text2)
+        let blue = Self.ansi(colors, 4, theme.text)
+        let green = Self.ansi(colors, 2, theme.text)
+        let red = Self.ansi(colors, 1, theme.failed)
+        let caret = Color(nsColor: colors.map { NSColor(hex: $0.cursor) } ?? theme.text)
+        let nsFont = Self.font(font, size: size)
+        let cell = CGSize(width: ("M" as NSString).size(withAttributes: [.font: nsFont]).width,
+                          height: ceil(nsFont.ascender - nsFont.descender + nsFont.leading))
+        let text = Font(nsFont)
+        let prompt = Text("~/dev/api").foregroundStyle(blue) + Text(" main").foregroundStyle(dim) + Text(" ❯ ").foregroundStyle(green)
+        VStack(alignment: .leading, spacing: 0) {
+            (prompt + Text("cargo build").foregroundStyle(fg)).frame(height: cell.height)
+            (Text("   Compiling").foregroundStyle(green).bold() + Text(" api v0.4.0").foregroundStyle(fg)).frame(height: cell.height)
+            Text("error[E0425]: cannot find value `port`").foregroundStyle(red).frame(height: cell.height)
+            HStack(spacing: 0) {
+                prompt
+                CursorMark(style: cursor, color: caret).frame(width: cell.width, height: cell.height)
+            }
+            .frame(height: cell.height)
+        }
+        .font(text)
+        .lineLimit(1)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: cell.height * 4 + 20, alignment: .topLeading)
+        .clipped()
+        .background(Color(nsColor: theme.terminal), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.border))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Preview of the terminal text and cursor")
+    }
+
+    /// The cursor in one cell: filled, a bar at its start, a line under it, or an outline.
+    private struct CursorMark: View {
+        let style: String
+        let color: Color
+
+        var body: some View {
+            GeometryReader { box in
+                let w = box.size.width, h = box.size.height
+                switch style {
+                case "bar": Rectangle().fill(color).frame(width: max(1.5, w / 6), height: h)
+                case "underline": Rectangle().fill(color).frame(width: w, height: max(1.5, h / 10)).offset(y: h - max(1.5, h / 10))
+                case "block_hollow": Rectangle().strokeBorder(color, lineWidth: 1).frame(width: w, height: h)
+                default: Rectangle().fill(color).frame(width: w, height: h)
+                }
+            }
+        }
+    }
+}
+
 struct TerminalSettings: View {
     enum Page: String, CaseIterable, Identifiable {
         case text = "Text & input"
@@ -153,6 +236,8 @@ struct TerminalSettings: View {
 
     @Bindable var model: SettingsModel
     @State private var draft = TerminalPreferences.current
+    /// What the draft started from, to tell your edits from the file's.
+    @State private var base = TerminalPreferences.current
     @State private var message = ""
     @State private var failed = false
 
@@ -179,6 +264,8 @@ struct TerminalSettings: View {
                             ChoiceMenu(options: [("block", "Block"), ("bar", "Bar"), ("underline", "Underline"), ("block_hollow", "Hollow block")],
                                        selection: $draft.cursor)
                         }
+                        TerminalSample(font: draft.font, size: draft.size, cursor: draft.cursor)
+                            .settingsRow()
                     }
                     SettingsSection("Input and history") {
                         SettingsRow("macos-option-as-alt") {
@@ -232,7 +319,14 @@ struct TerminalSettings: View {
                     }
                     Spacer()
                     Button("Save and Apply") {
-                        do { try draft.save(); failed = false; message = "Applied." }
+                        do {
+                            try draft.save()
+                            // Saved: the draft is the file now, with nothing left to keep.
+                            draft = TerminalPreferences.current
+                            base = draft
+                            failed = false
+                            message = "Applied."
+                        }
                         catch { failed = true; message = error.localizedDescription }
                     }
                     .buttonStyle(LitButtonStyle())
@@ -243,6 +337,38 @@ struct TerminalSettings: View {
             .overlay(alignment: .top) { Rectangle().fill(Palette.border).frame(height: 1) }
         }
         // An edit to the config file shows here.
-        .onReceive(NotificationCenter.default.publisher(for: TerminalPreferences.didChange)) { _ in draft = TerminalPreferences.current }
+        .onReceive(NotificationCenter.default.publisher(for: TerminalPreferences.didChange)) { _ in
+            draft = draft.keepingEdits(since: base, over: TerminalPreferences.current)
+            base = TerminalPreferences.current
+        }
+    }
+}
+
+extension TerminalPreferences {
+    /// `new` (the file, just changed), with the fields this draft changed since `base` kept: a
+    /// shortcut recorded elsewhere doesn't throw away a font you were typing.
+    func keepingEdits(since base: Self, over new: Self) -> Self {
+        var out = new
+        if font != base.font { out.font = font }
+        if size != base.size { out.size = size }
+        if scrollback != base.scrollback { out.scrollback = scrollback }
+        if cursor != base.cursor { out.cursor = cursor }
+        if option != base.option { out.option = option }
+        // Line lists compare as saved: a trailing newline isn't an edit.
+        if Self.lines(bindings) != Self.lines(base.bindings) { out.bindings = bindings }
+        if Self.lines(shortcuts) != Self.lines(base.shortcuts) { out.shortcuts = shortcuts }
+        return out
+    }
+
+    /// Saves new App shortcuts text, as a recorded shortcut does. Only the `shortcut` lines are
+    /// written, so the other settings keep coming from your Ghostty config unless the file sets
+    /// them. Writing applies the file: the registry reloads and menus rebuild, as after Settings.
+    static func saveShortcuts(_ text: String) throws {
+        // Lines the file already had wrong stay its problem, not this change's.
+        let old = Set(ShortcutRegistry.resolve(current.shortcuts).problems)
+        if let problem = ShortcutRegistry.resolve(text).problems.first(where: { !old.contains($0) }) {
+            throw PreferencesError.invalid(problem)
+        }
+        try ConfigStore.shared.write { $0.set("shortcut", lines(text)) }
     }
 }

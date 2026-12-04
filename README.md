@@ -11,6 +11,9 @@ Mac-native, and sessions survive quitting the app.
 
 ## Features
 
+- **Welcome.** The first launch opens a short Welcome over the window: pick a theme, set up Claude
+  Code and Codex hooks, turn on notifications, and see three keys worth knowing. Nothing is
+  installed or asked for until you click. Help → Welcome to tern opens it again.
 - **Folders and tabs.** The sidebar groups tabs by folder. ⌘N opens the folder picker (open
   folders, recent ones, [zoxide](https://github.com/ajeetdsouza/zoxide) history, and git repos
   under `~/dev`). ⌘T opens a tab in the current folder, ⌥⌘T opens one in a new git worktree.
@@ -43,16 +46,30 @@ Mac-native, and sessions survive quitting the app.
   So can any program that speaks the [OSC 7501](https://www.superlogical.com/rex/docs/build/program-status)
   program status protocol, such as a build or deploy script: it gets a rounded-square glyph, its
   progress as a ring, and its message in the header. ⌘J jumps across windows to the next tab that
-  needs you, and the Dock badge counts the waiting ones. Notifications need macOS's permission,
-  which it asks for once: a request that goes unanswered counts as a no, and macOS doesn't ask
-  again. Settings → Agents then offers to open System Settings → Notifications, where you can turn
-  them on for tern.
+  needs you, and the Dock badge counts the waiting ones; the palette's session search shows what
+  each waiting or failed agent said. Notifications need macOS's permission, which tern requests
+  only when you click Turn On in the Welcome or Settings → Agents. macOS asks once: a request that
+  goes unanswered counts as a no, and macOS doesn't ask again. Settings → Agents then offers to
+  open System Settings → Notifications, where you can turn them on for tern.
+- **Status Board.** ⌥⌘J, or the toolbar button beside Open Folder, puts every tab that wants
+  attention in the sidebar in place of the folders, across the window's folders: needs you,
+  failed, working (agents and programs that report their status) and done, most urgent first.
+  Each card shows the tab, its folder, how long it has been that way and, when it's blocked,
+  what it's asking. Click one to show it; the board stays open until you switch back with ⌥⌘J or
+  the folder button at its top. The toolbar button has an amber dot while a tab that isn't muted
+  needs you.
+- **Mute and Mark as Unread.** File → Mute Tab (also in a tab's context menu) silences one tab:
+  no notifications, sound or Dock bounce, and it leaves the Dock badge count. Its row keeps its
+  status, with a small bell-slash, and ⌘J still stops at it. ternd's phone pushes aren't muted.
+  Mark as Unread (⌥⌘U) makes a tab read as done and unread until you next show it, so ⌘J and
+  the Status Board come back to it.
 - **Usage limits.** The foot of the sidebar shows each agent's 5-hour and weekly limits.
 - **Persistent sessions.** A daemon owns the shells, so quitting tern leaves them running. After a
   reboot or daemon restart, panes come back with their old screens and agent conversations resume.
 - **Splits, Find and links.** ⌘D splits panes, ⌘F searches scrollback, ⌘-click opens URLs. Each
-  pane's header shows what runs there and where, with split and close buttons; panes other than the
-  focused one are dimmed. Closing a pane focuses the one before it. Transitions are short and become fades with Reduce Motion on.
+  pane's header shows what runs there, and where when that isn't the folder's root, with split and
+  close buttons that show faintly on the focused pane and in full under the pointer; panes other
+  than the focused one are dimmed. Closing a pane focuses the one before it. Transitions are short and become fades with Reduce Motion on.
 - **Themes.** The default, tern, follows macOS's light or dark mode in the colours of tern's icon;
   Graphite, Midnight, Ember and Paper stay the same in both, and Ghostty uses your Ghostty
   config's colours. Programs in the terminal are told whether the theme is light or dark.
@@ -100,18 +117,30 @@ Mac-native, and sessions survive quitting the app.
 | Glyph | Meaning |
 |---|---|
 | Amber, bold name, tinted row | Needs you: a permission prompt or a question |
-| Blue | Working |
+| Neutral ink, with a spinner | Working |
 | Red, bold name | Failed, and you haven't looked yet (reported over OSC 7501) |
 | Text-coloured, bold name | Done, and you haven't looked yet |
 | Grey | Idle |
 | Faint | Dormant, or waiting to be reopened after a restart |
 
-For accurate states, open Settings (⌘,) and click **Set Up** for Claude Code and Codex. This adds
+A row shows its age only when it wants you: how long it has needed you, failed, or sat done and
+unread.
+
+For accurate states, click **Set Up** for Claude Code and Codex in the Welcome or in Settings (⌘,) →
+Agents. This adds
 a `tern hook` command to `~/.claude/settings.json` and `~/.codex/hooks.json`, and a `tern` skill
 in each agent's `skills/tern/` that teaches it the [pane commands](#driving-panes-from-an-agent-or-script).
 **Remove** takes them out again without touching your other settings, and a skill of your own by
 that name is left alone. In Codex, run `/hooks` once to trust them. Without
 hooks, tern guesses each agent's state from its output.
+
+Settings → Agents sets what you're told about in one table. Its rows are Needs you, Failed and
+Done, each led by its sidebar glyph. The Banner column turns macOS notifications on or off for
+each (`notify-needs-you`, `notify-failed`, `notify-done`), only for sessions you aren't looking
+at. The Phone column picks what ternd pushes while you're away (`notify-events`, see
+[below](#notifications-while-youre-away)) once you've given it an ntfy topic. `notify-failed` is
+newer than `notify-done`, which used to cover failures too: if you had turned `notify-done` off,
+tern adds `notify-failed = false` once, so failures stay quiet as well.
 
 Codex usage limits come from its session logs. Claude Code limits come from its status line, and
 optionally (Settings → Agents, off by default) from Anthropic's API using the sign-in Claude Code
@@ -128,6 +157,8 @@ Try Again. tern never refreshes that token.
 |---|---|
 | ⇧⌘P | Command palette and session search across windows |
 | ⌘J / ⇧⌘J | Next / previous tab needing attention |
+| ⌥⌘J | Status Board: every tab that wants attention |
+| ⌥⌘U | Mark the tab as unread |
 | ⌘N / ⇧⌘N | Open a folder / new window |
 | ⌘O | Browse for a folder in Finder |
 | ⇧⌘K | Connect over SSH |
@@ -163,9 +194,11 @@ Try Again. tern never refreshes that token.
 <!-- keys:end -->
 
 tern's shortcuts take priority over terminal bindings. All of them use ⌘ (⌃⇥ aside), so ⌃ and ⌥
-keys always reach the terminal and the agent in it. To rebind one, add a line such as
-`New Tab = cmd+shift+y` (or `= none`) under Settings → Terminal → App shortcuts. tern ignores an
-override that clashes with another command or with a macOS shortcut. Ghostty key bindings go under
+keys always reach the terminal and the agent in it. To rebind one, press ⌘↩ on a command in the
+palette, or hover its row in the ⌘/ sheet and choose Change…, then press the new keys: Esc cancels
+and ⌫ removes the shortcut. Or add a line such as `New Tab = cmd+shift+y` (or `= none`) under
+Settings → Terminal → App shortcuts. tern refuses a shortcut that clashes with another command or
+with a macOS shortcut, and ignores such a line in the settings. Ghostty key bindings go under
 Terminal bindings.
 Multiline pastes without bracketed paste, and clipboard access through escape codes, ask first.
 
@@ -286,7 +319,8 @@ tern ls --json                                     # windows, folders, tabs, spl
 ```
 
 New panes start in the background unless given `--focus`, and the pane header names the agent
-that opened one. `wait` also takes `--exit` and `--state idle|working|needs-you|done|failed`.
+that opened one. A `--name` names the tab while its pane is the only one, and the pane's header
+once the tab is split. `wait` also takes `--exit` and `--state idle|working|needs-you|done|failed`.
 Exit codes: 2 for bad arguments, 3 when no pane or tab matches, 4 when a name matches more than
 one, 5 on a timeout. `run` exits with its command's code.
 
@@ -318,6 +352,7 @@ global-hotkey = true
 tab-worktrees = false
 notify-needs-you = true
 notify-done = true
+notify-failed = true
 notify-command-done = true
 resume-agents = true
 claude-account-usage = false
@@ -382,7 +417,8 @@ notify-events = needs-you, done, failed
 away-after = 120
 ```
 
-Settings → Agents sets the topic and the away time too. Only a title is sent, like "Claude Code needs you · api", never what the agent asked or a
+Settings → Agents sets the topic and the away time too, and its Phone column edits
+`notify-events`; with every event turned off there it writes `notify-events = none`. Only a title is sent, like "Claude Code needs you · api", never what the agent asked or a
 command line. Install the ntfy app and subscribe to the same topic. `on-<event>` commands also get
 `TERN_AWAY=1` while you're away, for any other service.
 

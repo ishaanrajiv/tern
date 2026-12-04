@@ -5,7 +5,11 @@ import AppKit
 /// `ShortcutRegistry`, with the user's overrides applied.
 final class Command {
     let id: String
-    let title: String
+    /// What the menu and palette call it now: `currentTitle`'s answer, or the declared title.
+    var title: String { currentTitle?() ?? fixedTitle }
+    private let fixedTitle: String
+    /// A title that follows state, such as "Unmute Tab" for a muted tab.
+    var currentTitle: (() -> String)?
     let menu: String
     /// The first is shown; the rest are hidden aliases.
     let bindings: [KeyBinding]
@@ -18,7 +22,7 @@ final class Command {
     init(_ id: String, action: @escaping () -> Void) {
         guard let spec = ShortcutRegistry.spec(id) else { preconditionFailure("No shortcut declared for \(id)") }
         self.id = id
-        title = spec.title
+        fixedTitle = spec.title
         menu = spec.menu
         bindings = ShortcutRegistry.bindings[id] ?? []
         inMenu = spec.inMenu
@@ -29,7 +33,7 @@ final class Command {
     /// A generated command with no shortcut, such as a theme.
     init(id: String, title: String, menu: String, inMenu: Bool = true, inPalette: Bool = true, action: @escaping () -> Void) {
         self.id = id
-        self.title = title
+        fixedTitle = title
         self.menu = menu
         bindings = []
         self.inMenu = inMenu
@@ -56,6 +60,10 @@ final class Command {
         if t.hasPrefix("Zoom") { return "arrow.up.left.and.arrow.down.right" }
         if t.contains("Text") || t.hasPrefix("Actual Size") { return "textformat.size" }
         if t.hasPrefix("Next Needing") { return "bell" }
+        if t == "Status Board" { return "rectangle.grid.1x2" }
+        if t == "Mute Tab" { return "bell.slash" }
+        if t == "Unmute Tab" { return "bell" }
+        if t == "Mark as Unread" { return "circle.fill" }
         if t.hasPrefix("Focus") { return "rectangle.inset.filled" }
         if t.hasPrefix("Theme") { return "paintpalette" }
         if t.hasPrefix("Restart") { return "arrow.clockwise" }
@@ -67,8 +75,16 @@ final class Command {
 }
 
 /// Routes menu items to their Command.
-final class CommandRunner: NSObject {
+final class CommandRunner: NSObject, NSMenuItemValidation {
     static let shared = CommandRunner()
+
+    /// Every item stays enabled; a command whose title follows state is renamed as its menu opens.
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if let command = item.representedObject as? Command, command.currentTitle != nil, item.title != command.title {
+            item.title = command.title
+        }
+        return true
+    }
 
     @objc func run(_ sender: NSMenuItem) {
         guard let command = sender.representedObject as? Command else { return }

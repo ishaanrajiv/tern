@@ -1,15 +1,17 @@
 import AppKit
 import UserNotifications
 
-/// Whether macOS lets tern post notifications. It asks only while macOS hasn't decided: a prompt
-/// that goes unanswered is recorded as denied, and macOS never asks again, so Settings offers the
-/// way to System Settings instead.
+/// Whether macOS lets tern post notifications. tern asks only when you click Turn On (in the
+/// Welcome or Settings → Agents), and only while macOS hasn't decided: a prompt that goes
+/// unanswered is recorded as denied, and macOS never asks again, so Settings offers the way to
+/// System Settings instead.
 @Observable
 final class NotificationPermission {
     static let shared = NotificationPermission()
     private(set) var authorized = false
     private(set) var denied = false
-    @ObservationIgnored private var asked = false
+    /// macOS hasn't asked yet.
+    private(set) var notAsked = false
     @ObservationIgnored private var observer: Any?
 
     private init() {
@@ -19,6 +21,7 @@ final class NotificationPermission {
         }
     }
 
+    /// Reads what macOS decided, without asking.
     func refresh() {
         // Answered on a background queue.
         UNUserNotificationCenter.current().getNotificationSettings { @Sendable [weak self] settings in
@@ -30,8 +33,11 @@ final class NotificationPermission {
     private func update(_ status: UNAuthorizationStatus) {
         authorized = status == .authorized || status == .provisional
         denied = status == .denied
-        guard status == .notDetermined, !asked else { return }
-        asked = true
+        notAsked = status == .notDetermined
+    }
+
+    /// Asks macOS, for a click on Turn On.
+    func request() {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { @Sendable [weak self] granted, error in
             if let error { NSLog("tern: notification authorization failed: %@", String(describing: error)) }
             NSLog("tern: notifications authorized: %@", granted ? "yes" : "no")
@@ -49,7 +55,8 @@ final class NotificationPermission {
 }
 
 /// Tells you when an agent needs you or finishes while you're looking elsewhere:
-/// a notification, a Dock badge with how many are waiting, and a Dock bounce.
+/// a notification, a Dock badge with how many are waiting, and a Dock bounce. A muted tab
+/// does none of these; the sidebar still shows its state.
 final class AgentNotifier: NSObject, UNUserNotificationCenterDelegate {
     private var workspaces: [Workspace] = []
     var activate: ((String) -> Void)?
@@ -63,7 +70,7 @@ final class AgentNotifier: NSObject, UNUserNotificationCenterDelegate {
     func register(_ workspace: Workspace) {
         workspaces.append(workspace)
         workspace.onCommandEvent = { [weak self, weak workspace] tab, info in
-            guard let self, let workspace, !workspace.isVisible(tab), (info.durationMs ?? 0) >= 10_000,
+            guard let self, let workspace, Self.alerts(for: tab, in: workspace), (info.durationMs ?? 0) >= 10_000,
                   Prefs.defaults.bool(forKey: Prefs.notifyCommandDone) else { return }
             NSApp.requestUserAttention(.informationalRequest)
             self.post(tab: tab, title: workspace.title(for: tab) + " finished", body: CommandOutcome(exitCode: info.exitCode, durationMs: info.durationMs)?.text ?? "Stopped", sound: false)
@@ -81,7 +88,7 @@ final class AgentNotifier: NSObject, UNUserNotificationCenterDelegate {
 
     private func agentChanged(tab: Tab, info: SessionInfo, workspace: Workspace) {
         updateBadge()
-        guard !workspace.isVisible(tab) else { return }
+        guard Self.alerts(for: tab, in: workspace) else { return }
         let defaults = Prefs.defaults
         let title = workspace.title(for: tab)
         let agent = info.agent.map(agentName) ?? info.program ?? "Agent"
@@ -95,11 +102,17 @@ final class AgentNotifier: NSObject, UNUserNotificationCenterDelegate {
             post(tab: tab, title: "\(title) is done", body: info.agentMessage ?? "\(agent) finished its turn.", sound: false)
         case "failed":
             NSApp.requestUserAttention(.informationalRequest)
-            guard defaults.bool(forKey: Prefs.notifyDone) else { return }
+            guard ConfigStore.shared.notifiesFailures else { return }
             post(tab: tab, title: "\(title) failed", body: info.agentMessage ?? "\(agent) stopped with an error.", sound: false)
         default:
             break
         }
+    }
+
+    /// Whether a change in this tab may notify, sound or bounce the Dock: not while you're
+    /// looking at it, and never once it's muted. Read from the workspace, which has the latest mute.
+    static func alerts(for tab: Tab, in workspace: Workspace) -> Bool {
+        !workspace.isVisible(tab) && !workspace.isMuted(tab.id)
     }
 
     /// Dock badge: how many sessions are waiting on you.
