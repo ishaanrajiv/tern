@@ -113,9 +113,22 @@ struct WelcomeView: View {
                 Button("Back") { model.back() }
             }
             Button(model.isLast ? "Start" : "Continue") { model.next() }
-                .buttonStyle(LitButtonStyle())
+                .buttonStyle(AmberButtonStyle())
                 .help(model.isLast ? "Close the Welcome (↩)" : "Next (↩)")
         }
+    }
+}
+
+/// The Welcome's one way forward, in the accent.
+private struct AmberButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(Palette.onAmber)
+            .padding(.horizontal, 14)
+            .frame(minWidth: 84, minHeight: 26)
+            .background(Palette.amber.opacity(configuration.isPressed ? 0.8 : 1), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .contentShape(Rectangle())
     }
 }
 
