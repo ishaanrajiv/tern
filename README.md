@@ -51,8 +51,9 @@ Mac-native, and sessions survive quitting the app.
 - **Persistent sessions.** A daemon owns the shells, so quitting tern leaves them running. After a
   reboot or daemon restart, panes come back with their old screens and agent conversations resume.
 - **Splits, Find and links.** ⌘D splits panes, ⌘F searches scrollback, ⌘-click opens URLs. Each
-  pane's header shows what runs there and where, with split and close buttons; panes other than the
-  focused one are dimmed. Closing a pane focuses the one before it. Transitions are short and become fades with Reduce Motion on.
+  pane's header shows what runs there, and where when that isn't the folder's root, with split and
+  close buttons that show faintly on the focused pane and in full under the pointer; panes other
+  than the focused one are dimmed. Closing a pane focuses the one before it. Transitions are short and become fades with Reduce Motion on.
 - **Themes.** The default, tern, follows macOS's light or dark mode in the colours of tern's icon;
   Graphite, Midnight, Ember and Paper stay the same in both, and Ghostty uses your Ghostty
   config's colours. Programs in the terminal are told whether the theme is light or dark.
@@ -286,7 +287,8 @@ tern ls --json                                     # windows, folders, tabs, spl
 ```
 
 New panes start in the background unless given `--focus`, and the pane header names the agent
-that opened one. `wait` also takes `--exit` and `--state idle|working|needs-you|done|failed`.
+that opened one. A `--name` names the tab while its pane is the only one, and the pane's header
+once the tab is split. `wait` also takes `--exit` and `--state idle|working|needs-you|done|failed`.
 Exit codes: 2 for bad arguments, 3 when no pane or tab matches, 4 when a name matches more than
 one, 5 on a timeout. `run` exits with its command's code.
 

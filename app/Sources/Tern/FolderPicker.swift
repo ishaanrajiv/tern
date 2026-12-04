@@ -12,6 +12,8 @@ struct FolderCandidate: Identifiable, Equatable {
     let source: Source
     /// "4 tabs", "2h ago".
     var note = ""
+    /// The folder typed so far, offered as itself: its row reads "Open <name>".
+    var typed = false
 
     var location: FolderLocation { FolderLocation(path) }
     var name: String { source == .device ? location.host ?? path : location.name }
@@ -91,6 +93,55 @@ enum FolderSources {
         return (host, String(q[q.index(after: colon)...]).trimmingCharacters(in: .whitespaces))
     }
 
+    /// Folders at a typed local path: the folder itself first when it exists, with or without
+    /// a trailing slash, so ↩ always has something to open; then what's in it (or, without the
+    /// slash, beside it) whose name starts with the last component. `base` resolves `./`.
+    static func pathMatches(_ q: String, base: String) -> [FolderCandidate] {
+        let expanded = q.hasPrefix(".") ? base + "/" + q : (q as NSString).expandingTildeInPath
+        let dir: String, prefix: String
+        if q.hasSuffix("/") {
+            dir = expanded
+            prefix = ""
+        } else {
+            dir = (expanded as NSString).deletingLastPathComponent
+            prefix = (expanded as NSString).lastPathComponent.lowercased()
+        }
+        var out: [FolderCandidate] = []
+        if isDirectory(expanded) {
+            out.append(FolderCandidate(path: Workspace.normalize(expanded), source: .path, typed: true))
+        }
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: Workspace.normalize(dir))) ?? []
+        let dirPath = Workspace.normalize(dir)
+        for name in names.sorted(by: { $0.localizedStandardCompare($1) == .orderedAscending })
+        where name.lowercased().hasPrefix(prefix) && (prefix.hasPrefix(".") || !name.hasPrefix(".")) {
+            let path = (dirPath == "/" ? "" : dirPath) + "/" + name
+            guard isDirectory(path), !out.contains(where: { $0.path == path }) else { continue }
+            out.append(FolderCandidate(path: path, source: .path))
+            if out.count >= 40 { break }
+        }
+        return out
+    }
+
+    /// The same for a device, from its listing of the folder `rest` names (see `splitRemotePath`).
+    static func remotePathMatches(_ host: String, _ rest: String, listing: RemoteDirs) -> [FolderCandidate] {
+        let prefix = splitRemotePath(rest).prefix
+        let base = listing.path == "/" ? "" : listing.path
+        var out: [FolderCandidate] = []
+        // The folder typed so far is itself a choice: `host:~` opens home, `host:~/dev/` opens dev.
+        if prefix.isEmpty {
+            out.append(FolderCandidate(path: "\(host):\(listing.path)", source: .path, typed: true))
+        }
+        let lower = prefix.lowercased()
+        let names = listing.dirs.filter { $0.lowercased().hasPrefix(lower) && (lower.hasPrefix(".") || !$0.hasPrefix(".")) }
+        // An exact name first, so ↩ opens what was typed.
+        let exact = names.filter { $0.lowercased() == lower }
+        let others = names.filter { $0.lowercased() != lower }.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        for name in (exact + others).prefix(40) {
+            out.append(FolderCandidate(path: "\(host):\(base)/\(name)", source: .path, typed: !lower.isEmpty && name.lowercased() == lower))
+        }
+        return out
+    }
+
     /// A typed path on a device split into the folder to list and the start of a name in it.
     static func splitRemotePath(_ rest: String) -> (dir: String, prefix: String) {
         if rest == "~" || rest == "/" || rest.hasSuffix("/") { return (rest, "") }
@@ -150,7 +201,9 @@ final class FolderPickerModel {
             return deviceSections(host, rest)
         }
         if q.hasPrefix("/") || q.hasPrefix("~") || q.hasPrefix(".") {
-            return [Section(title: "", items: pathMatches(q))]
+            // No empty section: the view shows "No matching folders" only when there are none.
+            let base = workspace.currentProject?.path ?? NSHomeDirectory()
+            return [Section(title: "", items: FolderSources.pathMatches(q, base: base))].filter { !$0.items.isEmpty }
         }
         let all = candidates
         if q.isEmpty {
@@ -174,7 +227,7 @@ final class FolderPickerModel {
         .sorted { ($0.1, $0.2) < ($1.1, $1.2) }
         .prefix(40)
         .map(\.0)
-        return [Section(title: "", items: Array(ranked))]
+        return [Section(title: "", items: Array(ranked))].filter { !$0.items.isEmpty }
     }
 
     var results: [FolderCandidate] { sections.flatMap(\.items) }
@@ -200,35 +253,6 @@ final class FolderPickerModel {
             add(FolderCandidate(path: z.path, source: .recent))
         }
         for r in repos { add(FolderCandidate(path: r, source: .repo)) }
-        return out
-    }
-
-    /// Directories at a typed path: the path itself if it exists, then what's in it
-    /// whose name starts with the last component.
-    private func pathMatches(_ q: String) -> [FolderCandidate] {
-        let base = workspace.currentProject?.path ?? NSHomeDirectory()
-        let expanded = q.hasPrefix(".") ? base + "/" + q : (q as NSString).expandingTildeInPath
-        let dir: String, prefix: String
-        if q.hasSuffix("/") {
-            dir = expanded
-            prefix = ""
-        } else {
-            dir = (expanded as NSString).deletingLastPathComponent
-            prefix = (expanded as NSString).lastPathComponent.lowercased()
-        }
-        var out: [FolderCandidate] = []
-        if !q.hasSuffix("/"), FolderSources.isDirectory(expanded) {
-            out.append(FolderCandidate(path: Workspace.normalize(expanded), source: .path))
-        }
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: Workspace.normalize(dir))) ?? []
-        let dirPath = Workspace.normalize(dir)
-        for name in names.sorted(by: { $0.localizedStandardCompare($1) == .orderedAscending })
-        where name.lowercased().hasPrefix(prefix) && (prefix.hasPrefix(".") || !name.hasPrefix(".")) {
-            let path = (dirPath == "/" ? "" : dirPath) + "/" + name
-            guard FolderSources.isDirectory(path), !out.contains(where: { $0.path == path }) else { continue }
-            out.append(FolderCandidate(path: path, source: .path))
-            if out.count >= 40 { break }
-        }
         return out
     }
 
@@ -264,23 +288,9 @@ final class FolderPickerModel {
     }
 
     private func remotePathMatches(_ host: String, _ rest: String) -> [FolderCandidate] {
-        let (dir, prefix) = FolderSources.splitRemotePath(rest)
+        let dir = FolderSources.splitRemotePath(rest).dir
         guard let listing = remoteDirs["\(host):\(dir)"], listing.ok else { return [] }
-        let base = listing.path == "/" ? "" : listing.path
-        var out: [FolderCandidate] = []
-        // The folder typed so far is itself a choice: `host:~` opens home.
-        if prefix.isEmpty, !rest.hasSuffix("/") || rest == "/" {
-            out.append(FolderCandidate(path: "\(host):\(listing.path)", source: .path))
-        }
-        let lower = prefix.lowercased()
-        let names = listing.dirs.filter { $0.lowercased().hasPrefix(lower) && (lower.hasPrefix(".") || !$0.hasPrefix(".")) }
-        // An exact name first, so ↩ opens what was typed.
-        let exact = names.filter { $0.lowercased() == lower }
-        let others = names.filter { $0.lowercased() != lower }.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-        for name in (exact + others).prefix(40) {
-            out.append(FolderCandidate(path: "\(host):\(base)/\(name)", source: .path))
-        }
-        return out
+        return FolderSources.remotePathMatches(host, rest, listing: listing)
     }
 
     /// What to say instead of results while a device's folders aren't there.
@@ -371,7 +381,11 @@ final class FolderPickerModel {
     func complete() {
         let r = results
         guard r.indices.contains(selection) else { return }
-        let item = r[selection]
+        var item = r[selection]
+        // The folder typed with its slash is already filled in: ⇥ goes on into the first one inside.
+        if item.typed, query.trimmingCharacters(in: .whitespaces).hasSuffix("/"), r.indices.contains(selection + 1) {
+            item = r[selection + 1]
+        }
         if item.source == .device { query = item.path; return }
         query = item.location.label + (item.location.path == "/" ? "" : "/")
     }
@@ -494,7 +508,7 @@ private struct FolderRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Text(item.name)
+            Text(item.typed ? "Open \(item.name)" : item.name)
                 .font(.system(size: 13.5, weight: .semibold))
                 .lineLimit(1)
                 .layoutPriority(1)
