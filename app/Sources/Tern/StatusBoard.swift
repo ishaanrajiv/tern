@@ -34,7 +34,7 @@ extension Workspace {
             for tab in project.tabs {
                 let status = status(for: tab, now: now)
                 guard Self.boardStatuses.contains(status) else { continue }
-                if status == .working, agent(for: tab) == nil, program(for: tab) == nil { continue }
+                if status == .working, urgentSession(tab, now: now)?.agentState == nil { continue }
                 buckets[status, default: []].append(BoardEntry(tab: tab, folder: project.name))
             }
         }
@@ -46,7 +46,9 @@ extension Workspace {
     /// How long a tab has been in the state it shows: since an agent's or program's last report,
     /// otherwise since its last output (a bell, a finished command).
     func attentionSince(_ tab: Tab) -> Date? {
-        stateSince(tab) ?? lastActivity(tab)
+        // From the pane that gives the tab its status, so activity elsewhere doesn't reset it.
+        if let ms = urgentSession(tab)?.agentStateMs { return Date(timeIntervalSince1970: Double(ms) / 1000) }
+        return stateSince(tab) ?? lastActivity(tab)
     }
 }
 

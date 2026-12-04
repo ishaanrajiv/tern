@@ -166,7 +166,13 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
                 GhosttyApp.shared.applyTheme()
                 self.commands = self.makeCommands()
                 self.updateEmptyState()
-                if self.window?.isKeyWindow == true { NSApp.mainMenu = MenuBuilder.build(commands: self.commands) }
+                // The frontmost main window rebuilds the menu when another window (Settings, the
+                // shortcuts sheet) is key, so a new key works before you click back.
+                let keyIsMain = NSApp.keyWindow?.windowController is MainWindowController
+                let front = NSApp.orderedWindows.first { $0.windowController is MainWindowController }
+                if self.window?.isKeyWindow == true || (!keyIsMain && front === self.window) {
+                    NSApp.mainMenu = MenuBuilder.build(commands: self.commands)
+                }
             }
         }
         applyTheme()
@@ -392,6 +398,17 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             + (state.waiting ? "\nSomething needs you" : "")
     }
 
+    /// The board icon with its dot, drawn wherever AppKit draws it: made outside the main actor,
+    /// so it reads nothing of the app's state.
+    nonisolated private static func dotted(_ symbol: NSImage, size: NSSize, dot: CGFloat, amber: NSColor) -> (NSRect) -> Bool {
+        { rect in
+            symbol.draw(in: NSRect(origin: .zero, size: size))
+            amber.setFill()
+            NSBezierPath(ovalIn: NSRect(x: rect.maxX - dot, y: rect.maxY - dot, width: dot, height: dot)).fill()
+            return true
+        }
+    }
+
     static func boardImage(open: Bool, waiting: Bool) -> NSImage? {
         let name = open ? "rectangle.grid.1x2.fill" : "rectangle.grid.1x2"
         guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: "Status Board") else { return nil }
@@ -401,13 +418,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         let tinted = symbol.withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [.secondaryLabelColor])) ?? symbol
         let dot: CGFloat = 6
         let size = NSSize(width: symbol.size.width + dot / 2, height: symbol.size.height + dot / 2)
-        let image = NSImage(size: size, flipped: false) { rect in
-            tinted.draw(in: NSRect(x: 0, y: 0, width: symbol.size.width, height: symbol.size.height))
-            let spot = NSRect(x: rect.maxX - dot, y: rect.maxY - dot, width: dot, height: dot)
-            ThemeStore.shared.theme.amber.setFill()
-            NSBezierPath(ovalIn: spot).fill()
-            return true
-        }
+        let image = NSImage(size: size, flipped: false,
+                            drawingHandler: dotted(tinted, size: symbol.size, dot: dot, amber: ThemeStore.shared.theme.amber))
         image.isTemplate = false
         image.accessibilityDescription = "Status Board, something needs you"
         return image
@@ -763,13 +775,18 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         sync()
     }
 
-    /// ↩ continues and Esc closes while the Welcome is up; it has no field to take them.
+    /// ↩ continues and Esc closes while the Welcome is up; it has no field to take them. A ⌘ key
+    /// closes it and goes on to its command, so nothing changes out of sight behind the card.
     private func welcomeKey(_ event: NSEvent) -> Bool {
-        guard let welcome, event.type == .keyDown, event.window === window,
-              event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
+        guard let welcome, event.type == .keyDown, event.window === window else { return false }
+        guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else {
+            if event.modifierFlags.contains(.command) { removeWelcome() }
+            return false
+        }
         switch event.keyCode {
-        case 36, 76: welcome.next()
-        case 53: welcome.close()
+        // A held key doesn't run through the steps and into the folder picker.
+        case 36, 76: if !event.isARepeat { welcome.next() }
+        case 53: if !event.isARepeat { welcome.close() }
         default: return false
         }
         return true

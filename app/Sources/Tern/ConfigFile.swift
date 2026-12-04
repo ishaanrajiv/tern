@@ -200,6 +200,8 @@ final class ConfigStore {
 
     /// Changes the file, as Settings does, and applies the result.
     func write(_ change: (inout ConfigText) -> Void) throws {
+        // From the file as it is now, not as last read: an editor may have saved since.
+        reload()
         var next = config
         change(&next)
         guard next != config else { return }

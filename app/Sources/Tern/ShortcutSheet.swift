@@ -14,8 +14,18 @@ struct ShortcutSheet: View {
     @FocusState private var searching: Bool
 
     private var sections: [ShortcutRegistry.Section] {
-        let all = ShortcutRegistry.cheatSheet(globalHotkey: Prefs.defaults.bool(forKey: Prefs.globalHotkey))
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        // A command without a key shows when you search for it, or when you took its key away
+        // (so Reset is there), never as a page of blanks.
+        let all = ShortcutRegistry.cheatSheet(globalHotkey: Prefs.defaults.bool(forKey: Prefs.globalHotkey), unbound: true)
+            .compactMap { section -> ShortcutRegistry.Section? in
+                let rows = section.rows.filter { row in
+                    !row.keys.isEmpty || !q.isEmpty || ShortcutRegistry.spec(titled: row.title).map {
+                        ShortcutEditing.isOverridden($0.id, in: TerminalPreferences.current.shortcuts)
+                    } == true
+                }
+                return rows.isEmpty ? nil : ShortcutRegistry.Section(category: section.category, rows: rows)
+            }
         guard !q.isEmpty else { return all }
         return all.compactMap { section in
             let rows = section.rows.filter {
@@ -92,6 +102,8 @@ struct ShortcutSheet: View {
                                 recording = nil
                                 revision += 1
                             }
+                            // A new reset problem rebuilds an open recorder, which reads it once.
+                            .id(id + (resetProblem ?? ""))
                             .padding(.vertical, 4)
                         }
                     }
@@ -133,6 +145,9 @@ private struct SheetRow: View {
                     Button("Reset", action: reset).buttonStyle(QuietLinkStyle())
                 }
                 Button("Change…", action: change).buttonStyle(QuietLinkStyle())
+            }
+            if row.keys.isEmpty {
+                Text("No shortcut").font(.system(size: 11.5)).foregroundStyle(.tertiary)
             }
             ForEach(row.keys, id: \.self) { KeyCap(text: $0) }
         }

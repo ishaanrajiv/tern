@@ -236,6 +236,8 @@ struct TerminalSettings: View {
 
     @Bindable var model: SettingsModel
     @State private var draft = TerminalPreferences.current
+    /// What the draft started from, to tell your edits from the file's.
+    @State private var base = TerminalPreferences.current
     @State private var message = ""
     @State private var failed = false
 
@@ -328,11 +330,28 @@ struct TerminalSettings: View {
             .overlay(alignment: .top) { Rectangle().fill(Palette.border).frame(height: 1) }
         }
         // An edit to the config file shows here.
-        .onReceive(NotificationCenter.default.publisher(for: TerminalPreferences.didChange)) { _ in draft = TerminalPreferences.current }
+        .onReceive(NotificationCenter.default.publisher(for: TerminalPreferences.didChange)) { _ in
+            draft = draft.keepingEdits(since: base, over: TerminalPreferences.current)
+            base = TerminalPreferences.current
+        }
     }
 }
 
 extension TerminalPreferences {
+    /// `new` (the file, just changed), with the fields this draft changed since `base` kept: a
+    /// shortcut recorded elsewhere doesn't throw away a font you were typing.
+    func keepingEdits(since base: Self, over new: Self) -> Self {
+        var out = new
+        if font != base.font { out.font = font }
+        if size != base.size { out.size = size }
+        if scrollback != base.scrollback { out.scrollback = scrollback }
+        if cursor != base.cursor { out.cursor = cursor }
+        if option != base.option { out.option = option }
+        if bindings != base.bindings { out.bindings = bindings }
+        if shortcuts != base.shortcuts { out.shortcuts = shortcuts }
+        return out
+    }
+
     /// Saves new App shortcuts text, as a recorded shortcut does. Only the `shortcut` lines are
     /// written, so the other settings keep coming from your Ghostty config unless the file sets
     /// them. Writing applies the file: the registry reloads and menus rebuild, as after Settings.

@@ -352,7 +352,8 @@ final class Workspace {
     private(set) var closedTabs: [ClosedTab] = []
     /// Whether the user can see the window; nothing is "seen" while tern is in the background.
     var isActive = true {
-        didSet { if isActive { markSeen() } }
+        // Leaving counts as moving away, so coming back shows a tab marked unread again.
+        didSet { if isActive { markSeen() } else { lastShown = nil } }
     }
 
     /// An agent in a pane changed state: (tab, pane, session info).
@@ -548,6 +549,10 @@ final class Workspace {
 
     /// What the agent in this tab last said, if it's waiting on you or just finished.
     func agentMessage(_ tab: Tab) -> String? {
+        // The pane that gives the tab its status says why, not an older report in another pane.
+        if let urgent = urgentSession(tab), urgent.agentState == "needs_you" || urgent.agentState == "failed" {
+            return urgent.agentMessage
+        }
         let infos = tab.root.panes.compactMap { sessions[$0] }
         return (infos.first { $0.agentState == "needs_you" } ?? infos.first { $0.agentState == "failed" }
             ?? infos.first { $0.id == tab.focusedPane })?.agentMessage
@@ -1189,6 +1194,7 @@ final class Workspace {
     /// Visible panes are always "seen".
     private func markSeen() {
         guard isActive, let tab = selectedTab else { return }
+        if !markedUnread.isEmpty { markedUnread.formIntersection(allTabs.map(\.id)) }
         // Marked on screen, it stays marked until shown again after you leave it.
         if markedUnread.contains(tab.id), lastShown != tab.id { markedUnread.remove(tab.id) }
         lastShown = tab.id

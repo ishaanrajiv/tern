@@ -77,10 +77,12 @@ struct WelcomeView: View {
             }
             // A card the height of its step, not of the window: the pages' spacers only centre.
             .fixedSize(horizontal: false, vertical: true)
-            .frame(width: Self.width)
+            .frame(maxWidth: Self.width)
             .background(Palette.sidebar, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Palette.border))
             .shadow(color: .black.opacity(0.3), radius: 30, y: 12)
+            // Narrower in a small window, with room to its sides.
+            .padding(.horizontal, 24)
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(.isModal)
             .accessibilityLabel("Welcome to tern")

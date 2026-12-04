@@ -469,7 +469,8 @@ enum ShortcutRegistry {
     /// The cheat sheet's sections: every bound command by category, in registry order, with
     /// Folder 1–9 and Tab 1–9 on one row each while they keep a uniform sequence (an override
     /// lists each one on its own). macOS's standard items are left out.
-    static func cheatSheet(_ bindings: [String: [KeyBinding]] = bindings, globalHotkey: Bool = false) -> [Section] {
+    /// With `unbound`, commands without a key are listed too, with no keys.
+    static func cheatSheet(_ bindings: [String: [KeyBinding]] = bindings, globalHotkey: Bool = false, unbound: Bool = false) -> [Section] {
         ShortcutSpec.Category.allCases.filter { $0 != .standard }.compactMap { category -> Section? in
             var rows: [Section.Row] = []
             for spec in specs where spec.category == category && !spec.reserved && !spec.locked {
@@ -480,7 +481,10 @@ enum ShortcutRegistry {
                     continue
                 }
                 let found = keys(spec.id, in: bindings)
-                guard let primary = found.primary else { continue }
+                guard let primary = found.primary else {
+                    if unbound { rows.append(Section.Row(title: spec.title, keys: [])) }
+                    continue
+                }
                 rows.append(Section.Row(title: spec.title, keys: [primary] + found.aliases))
             }
             return rows.isEmpty ? nil : Section(category: category, rows: rows)
