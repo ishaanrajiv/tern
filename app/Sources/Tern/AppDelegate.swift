@@ -57,7 +57,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.servicesProvider = self
         openMonitor = AppOpenMonitor { [weak self] request in self?.open(request) }
         for request in pendingOpens { open(request) }; pendingOpens = []
-        if let controller = mainWindow, controller.workspace.allTabs.isEmpty { controller.showFolderPicker() }
+        if let controller = mainWindow {
+            // The Welcome first, once; it opens the picker as it closes if there's no folder yet.
+            if WelcomeModel.showsAtLaunch(environment: ProcessInfo.processInfo.environment, defaults: Prefs.defaults) {
+                Prefs.defaults.set(true, forKey: Prefs.welcomeSeen)
+                controller.showWelcome()
+            } else if controller.workspace.allTabs.isEmpty {
+                controller.showFolderPicker()
+            }
+        }
         updates.confirmRestart = { [weak self] restart in self?.mainWindow?.confirmDaemonRestart(force: true, then: restart) }
         updates.onError = { [weak self] title, detail in self?.mainWindow?.showError(title, detail) }
         updates.openSettings = { [weak self] in self?.openSettings(pane: SettingsWindowController.updatesPane) }

@@ -253,7 +253,7 @@ enum ShortcutRegistry {
         spec("window.fullScreen", "Enter Full Screen", .standard, "Window", KeyBinding("f", ctrlCmd), locked: true),
 
         spec("help.shortcuts", "Keyboard Shortcuts", .app, "Help", KeyBinding("/", cmd)),
-        spec("app.welcome", "Welcome to tern", .app, "Help", reserved: true),
+        spec("app.welcome", "Welcome to tern", .app, "Help"),
     ]
 
     /// Keys macOS or a window keeps for itself, which no command may take.

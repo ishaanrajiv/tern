@@ -226,6 +226,10 @@ enum Prefs {
     static let notifyNeedsYou = "notifyNeedsYou"
     static let notifyCommandDone = "notifyCommandDone"
     static let notifyDone = "notifyDone"
+    /// An agent failed; `notify-failed`, which an older tern folded into `notify-done`.
+    static let notifyFailed = "notifyFailed"
+    /// The first-run Welcome has been shown (or skipped). Not a config key.
+    static let welcomeSeen = "welcomeSeen"
     static let worktrees = "worktreePerSession"
     static let resumeAgents = "resumeAgents"
     static let hooksPromptDismissed = "hooksPromptDismissed"
@@ -249,7 +253,7 @@ enum Prefs {
 
     static func registerDefaults() {
         defaults.register(defaults: [
-            globalHotkey: false, fileEditor: "system", notifyNeedsYou: true, notifyDone: true, notifyCommandDone: true, worktrees: false, resumeAgents: true,
+            globalHotkey: false, fileEditor: "system", notifyNeedsYou: true, notifyDone: true, notifyFailed: true, notifyCommandDone: true, worktrees: false, resumeAgents: true,
             folderOrder: FolderOrder.manual.rawValue, repoRoots: "~/dev", theme: Theme.defaultID,
             claudeAccountUsage: false, workingIndicator: WorkingIndicator.trailing.rawValue,
             // Every release is an alpha prerelease for now.
