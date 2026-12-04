@@ -319,7 +319,14 @@ struct TerminalSettings: View {
                     }
                     Spacer()
                     Button("Save and Apply") {
-                        do { try draft.save(); failed = false; message = "Applied." }
+                        do {
+                            try draft.save()
+                            // Saved: the draft is the file now, with nothing left to keep.
+                            draft = TerminalPreferences.current
+                            base = draft
+                            failed = false
+                            message = "Applied."
+                        }
                         catch { failed = true; message = error.localizedDescription }
                     }
                     .buttonStyle(LitButtonStyle())
@@ -347,8 +354,9 @@ extension TerminalPreferences {
         if scrollback != base.scrollback { out.scrollback = scrollback }
         if cursor != base.cursor { out.cursor = cursor }
         if option != base.option { out.option = option }
-        if bindings != base.bindings { out.bindings = bindings }
-        if shortcuts != base.shortcuts { out.shortcuts = shortcuts }
+        // Line lists compare as saved: a trailing newline isn't an edit.
+        if Self.lines(bindings) != Self.lines(base.bindings) { out.bindings = bindings }
+        if Self.lines(shortcuts) != Self.lines(base.shortcuts) { out.shortcuts = shortcuts }
         return out
     }
 

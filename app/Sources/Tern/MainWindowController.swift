@@ -13,6 +13,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     private var picker: FolderPickerModel?
     private var welcomeHost: NSView?
     private var welcome: WelcomeModel?
+    /// ↩ closed the Welcome and may still be held: its repeats mustn't open a folder in the picker.
+    private var welcomeReturnHeld = false
     private var emptyState: NSView?
     private var emptyHost: NSHostingView<EmptyState>?
     private var contentView: NSView?
@@ -414,7 +416,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: "Status Board") else { return nil }
         guard waiting else { return symbol }
         // A template image can't keep the amber, so draw the symbol in the toolbar's ink and the
-        // dot over its corner. Both colours resolve as it draws, following light and dark.
+        // dot over its corner. The ink follows light and dark as it draws; the amber is the theme's now.
         let tinted = symbol.withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [.secondaryLabelColor])) ?? symbol
         let dot: CGFloat = 6
         let size = NSSize(width: symbol.size.width + dot / 2, height: symbol.size.height + dot / 2)
@@ -775,17 +777,31 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         sync()
     }
 
-    /// ↩ continues and Esc closes while the Welcome is up; it has no field to take them. A ⌘ key
-    /// closes it and goes on to its command, so nothing changes out of sight behind the card.
+    /// ↩ continues and Esc closes while the Welcome is up; it has no field to take them. ⌘W
+    /// closes only the card. Another ⌘ or ⌃ key closes it and goes on to its command, so nothing
+    /// changes out of sight behind the card.
     private func welcomeKey(_ event: NSEvent) -> Bool {
-        guard let welcome, event.type == .keyDown, event.window === window else { return false }
-        guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else {
-            if event.modifierFlags.contains(.command) { removeWelcome() }
+        guard event.type == .keyDown, event.window === window else { return false }
+        if welcomeReturnHeld {
+            if event.isARepeat, event.keyCode == 36 || event.keyCode == 76 { return true }
+            welcomeReturnHeld = false
+        }
+        guard let welcome else { return false }
+        let mods = event.modifierFlags.intersection([.command, .control, .option])
+        if mods == .command, event.charactersIgnoringModifiers?.lowercased() == "w" {
+            if !event.isARepeat { welcome.close() }
+            return true
+        }
+        guard mods.isEmpty else {
+            if !mods.isDisjoint(with: [.command, .control]) { removeWelcome() }
             return false
         }
         switch event.keyCode {
         // A held key doesn't run through the steps and into the folder picker.
-        case 36, 76: if !event.isARepeat { welcome.next() }
+        case 36, 76:
+            guard !event.isARepeat else { return true }
+            if welcome.isLast { welcomeReturnHeld = true }
+            welcome.next()
         case 53: if !event.isARepeat { welcome.close() }
         default: return false
         }

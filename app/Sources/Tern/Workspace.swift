@@ -300,7 +300,10 @@ final class Workspace {
     init(storageURL: URL = Workspace.layoutURL, window: String? = nil) { self.storageURL = storageURL; self.window = window }
     nonisolated private static let saveQueue = DispatchQueue(label: "tern.layout-save")
     private(set) var projects: [Project] = []
-    var selectedTabID: String?
+    var selectedTabID: String? {
+        // Moving to another tab is leaving this one: a tab marked unread clears when you come back.
+        didSet { if selectedTabID != oldValue { lastShown = nil } }
+    }
     /// Live session state from ternd, keyed by pane (session) id.
     private(set) var sessions: [String: SessionInfo] = [:]
     /// Last known working directory per pane, so a pane whose session is gone
@@ -550,8 +553,11 @@ final class Workspace {
     /// What the agent in this tab last said, if it's waiting on you or just finished.
     func agentMessage(_ tab: Tab) -> String? {
         // The pane that gives the tab its status says why, not an older report in another pane.
-        if let urgent = urgentSession(tab), urgent.agentState == "needs_you" || urgent.agentState == "failed" {
-            return urgent.agentMessage
+        if let urgent = urgentSession(tab) {
+            if urgent.agentState == "needs_you" || urgent.agentState == "failed" { return urgent.agentMessage }
+            // Waiting for another reason (a bell): no other pane's old report explains it.
+            let status = status(for: tab)
+            if status == .needsYou || status == .failed { return nil }
         }
         let infos = tab.root.panes.compactMap { sessions[$0] }
         return (infos.first { $0.agentState == "needs_you" } ?? infos.first { $0.agentState == "failed" }
@@ -1085,6 +1091,8 @@ final class Workspace {
     func markUnread(_ tabID: String) {
         guard allTabs.contains(where: { $0.id == tabID }) else { return }
         markedUnread.insert(tabID)
+        // Marked while on screen: it stays marked until you leave it and come back.
+        if isActive, selectedTabID == tabID { lastShown = tabID }
         changed()
     }
 
@@ -1193,8 +1201,8 @@ final class Workspace {
 
     /// Visible panes are always "seen".
     private func markSeen() {
-        guard isActive, let tab = selectedTab else { return }
         if !markedUnread.isEmpty { markedUnread.formIntersection(allTabs.map(\.id)) }
+        guard isActive, let tab = selectedTab else { return }
         // Marked on screen, it stays marked until shown again after you leave it.
         if markedUnread.contains(tab.id), lastShown != tab.id { markedUnread.remove(tab.id) }
         lastShown = tab.id

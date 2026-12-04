@@ -190,6 +190,12 @@ final class ConfigStore {
     /// The file's path with symlinks resolved, so a config kept in a dotfiles repository stays linked.
     private var target: URL { url.resolvingSymlinksInPath() }
 
+    /// The file's text for a write: empty when there's no file yet, an error when it can't be read.
+    private func fileText() throws -> String {
+        guard FileManager.default.fileExists(atPath: target.path) else { return "" }
+        return try String(contentsOf: target, encoding: .utf8)
+    }
+
     /// Reads the file and applies it if it changed.
     func reload(force: Bool = false) {
         let text = (try? String(contentsOf: target, encoding: .utf8)) ?? ""
@@ -200,8 +206,13 @@ final class ConfigStore {
 
     /// Changes the file, as Settings does, and applies the result.
     func write(_ change: (inout ConfigText) -> Void) throws {
-        // From the file as it is now, not as last read: an editor may have saved since.
-        reload()
+        // From the file as it is now, not as last read: an editor may have saved since. A file
+        // that's there but can't be read stops the write rather than being replaced.
+        let text = try fileText()
+        if text != config.text {
+            config = ConfigText(text)
+            apply()
+        }
         var next = config
         change(&next)
         guard next != config else { return }
@@ -293,7 +304,13 @@ final class ConfigStore {
     /// Writes the settings changed in the app since they were last applied. A setting the file
     /// doesn't mention is added only when it's no longer the default.
     func flush() {
-        var next = config
+        // The changes go onto the file as it is now, so an editor's newer lines stay.
+        guard let text = try? fileText() else {
+            NSLog("tern config: couldn't read %@; not writing settings changed in the app", url.path)
+            return
+        }
+        let base = ConfigText(text)
+        var next = base
         for s in Self.settings {
             let now = current(s)
             guard now != applied[s.key] else { continue }
@@ -301,7 +318,7 @@ final class ConfigStore {
             // An empty list is written `key =`, so it doesn't fall back to a default that isn't.
             if next.has(s.key) || now != registered(s) { next.set(s.key, now.isEmpty ? [""] : now) }
         }
-        guard next != config else { return }
+        guard next != base else { return }
         do {
             try Self.writePrivate(Data(next.text.utf8), to: target)
             config = next
@@ -335,6 +352,13 @@ final class ConfigStore {
     }
 
     private var notifyFailedKey: String { "notifyFailedMigrated:" + url.path }
+
+    /// Whether failures notify. Until `notify-failed` is in the file (the one-time write below
+    /// can fail on a read-only config), they follow `notify-done`, as they used to.
+    var notifiesFailures: Bool {
+        if !config.has("notify-failed"), !defaults.bool(forKey: notifyFailedKey) { return defaults.bool(forKey: Prefs.notifyDone) }
+        return defaults.bool(forKey: Prefs.notifyFailed)
+    }
 
     /// Once per config path: `notify-failed` is newer than `notify-done`, which used to cover
     /// failures too. Someone who turned that off keeps failures quiet as well.

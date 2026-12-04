@@ -279,3 +279,36 @@ final class ConfigTests: XCTestCase {
         XCTAssertEqual(after.unreadable, ["broken.json"])
     }
 }
+
+/// Writes start from the file on disk, and never from a file they couldn't read.
+extension ConfigTests {
+    func testAWriteKeepsAnEditorsNewerLines() throws {
+        let (store, _, url) = try store("theme = paper\n")
+        store.reload(force: true)
+        // An editor saves; the watcher hasn't told the store yet.
+        try ConfigStore.writePrivate(Data("theme = paper\non-done = say hi\n".utf8), to: url)
+        try store.write { $0.set("notify-events", ["none"]) }
+        XCTAssertEqual(read(url), "theme = paper\non-done = say hi\nnotify-events = none\n")
+    }
+
+    func testAWriteRefusesAFileItCantRead() throws {
+        let (store, _, url) = try store("theme = paper\n")
+        store.reload(force: true)
+        // Saved as UTF-16 by an editor: unreadable as UTF-8, and not to be replaced.
+        let utf16 = try XCTUnwrap("theme = paper\non-done = say hi\n".data(using: .utf16))
+        try ConfigStore.writePrivate(utf16, to: url)
+        XCTAssertThrowsError(try store.write { $0.set("notify-events", ["none"]) })
+        XCTAssertEqual(try Data(contentsOf: url), utf16)
+    }
+
+    func testFailuresFollowNotifyDoneUntilTheirLineIsWritten() throws {
+        let (store, defaults, _) = try store("notify-done = false\n")
+        store.reload(force: true)
+        // The one-time write hasn't happened (say, a read-only file): failures stay quiet.
+        XCTAssertFalse(store.notifiesFailures)
+        store.migrateNotifyFailed()
+        XCTAssertFalse(store.notifiesFailures)
+        defaults.set(true, forKey: Prefs.notifyFailed)
+        XCTAssertTrue(store.notifiesFailures, "after that, the Failed switch decides")
+    }
+}

@@ -102,7 +102,7 @@ final class AgentNotifier: NSObject, UNUserNotificationCenterDelegate {
             post(tab: tab, title: "\(title) is done", body: info.agentMessage ?? "\(agent) finished its turn.", sound: false)
         case "failed":
             NSApp.requestUserAttention(.informationalRequest)
-            guard defaults.bool(forKey: Prefs.notifyFailed) else { return }
+            guard ConfigStore.shared.notifiesFailures else { return }
             post(tab: tab, title: "\(title) failed", body: info.agentMessage ?? "\(agent) stopped with an error.", sound: false)
         default:
             break

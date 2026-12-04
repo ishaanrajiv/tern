@@ -5,10 +5,10 @@ import XCTest
 /// without an app name, a Settings draft under a changing file, and commands without a key.
 @MainActor
 final class AttentionEdgeTests: XCTestCase {
-    private func session(_ pane: String, process: String = "zsh", fields: String = "") throws -> SessionInfo {
+    private func session(_ pane: String, process: String = "zsh", lastOutput: UInt64 = 0, fields: String = "") throws -> SessionInfo {
         let json = """
         {"id":"\(pane)","pid":1,"cols":80,"rows":24,"clients":1,"process":"\(process)","title":"",
-         "last_output_ms":0,"bells":0\(fields.isEmpty ? "" : "," + fields)}
+         "last_output_ms":\(lastOutput),"bells":0\(fields.isEmpty ? "" : "," + fields)}
         """
         let d = JSONDecoder()
         d.keyDecodingStrategy = .convertFromSnakeCase
@@ -69,5 +69,54 @@ final class AttentionEdgeTests: XCTestCase {
         }
         XCTAssertNil(rows(false).first { $0.title == "Mute Tab" })
         XCTAssertEqual(rows(true).first { $0.title == "Mute Tab" }?.keys, [])
+    }
+}
+
+extension AttentionEdgeTests {
+    func testASavedDraftWithATrailingNewlineIsClean() {
+        var base = TerminalPreferences()
+        base.shortcuts = "New Tab = cmd+shift+y"
+        var draft = base
+        draft.shortcuts = "New Tab = cmd+shift+y\n"
+        var file = base
+        file.shortcuts = "New Tab = cmd+shift+y\nSplit Right = cmd+shift+e"
+        XCTAssertEqual(draft.keepingEdits(since: base, over: file).shortcuts, file.shortcuts)
+    }
+
+    func testMarkedUnreadClearsAfterANewTabAndBack() throws {
+        let w = Workspace()
+        w.adoptsOrphans = false
+        let first = w.newTab(projectPath: "/tmp", cwd: "/tmp")
+        w.update(sessions: [try session(first.focusedPane)])
+        w.select(first.id)
+        w.markUnread(first.id)
+        // A new tab takes the selection without a session update in between.
+        let second = w.newTab(projectPath: "/tmp", cwd: "/tmp")
+        XCTAssertEqual(w.selectedTabID, second.id)
+        XCTAssertEqual(w.status(for: first), .doneUnread)
+        w.select(first.id)
+        w.select(second.id)
+        XCTAssertFalse(w.isUnread(first))
+    }
+
+    func testASplitTabWithAWorkingAgentBesideABusyPaneIsListed() throws {
+        let w = Workspace()
+        w.adoptsOrphans = false
+        let tab = w.newTab(projectPath: "/a", cwd: "/a")
+        let other = w.newTab(projectPath: "/a", cwd: "/a")
+        w.select(tab.id)
+        w.split(.horizontal)
+        let split = try XCTUnwrap(w.allTabs.first { $0.id == tab.id })
+        let agentPane = try XCTUnwrap(split.root.panes.first { $0 != split.focusedPane })
+        let now = UInt64(Date().timeIntervalSince1970 * 1000)
+        // The focused pane prints logs (working, no report); the other has an agent at work.
+        w.update(sessions: [
+            try session(split.focusedPane, process: "node", lastOutput: now),
+            try session(agentPane, process: "claude",
+                        fields: #""agent":"claude","agent_state":"working","agent_state_ms":\#(now)"#),
+            try session(other.focusedPane),
+        ])
+        w.select(other.id)
+        XCTAssertEqual(w.boardGroups().first?.entries.map(\.id), [tab.id])
     }
 }

@@ -9,6 +9,8 @@ struct ShortcutSheet: View {
     @State private var recording: String?
     /// Why the last reset couldn't be saved, shown in that row's recorder.
     @State private var resetProblem: String?
+    /// Counts resets, so each one rebuilds an open recorder to show its own outcome.
+    @State private var resets = 0
     /// Bumped when the shortcuts change, so the rows read the registry again.
     @State private var revision = 0
     @FocusState private var searching: Bool
@@ -92,9 +94,12 @@ struct ShortcutSheet: View {
                                  change: { recording = id; resetProblem = nil },
                                  reset: {
                                      guard let id else { return }
+                                     resets += 1
                                      if let problem = ShortcutRecorder.commit(.reset, for: id) {
                                          recording = id
                                          resetProblem = problem
+                                     } else if recording == id {
+                                         recording = nil
                                      }
                                  })
                         if let id, recording == id {
@@ -103,7 +108,7 @@ struct ShortcutSheet: View {
                                 revision += 1
                             }
                             // A new reset problem rebuilds an open recorder, which reads it once.
-                            .id(id + (resetProblem ?? ""))
+                            .id("\(id)|\(resets)")
                             .padding(.vertical, 4)
                         }
                     }
@@ -276,6 +281,8 @@ struct ShortcutRecorder: View {
 
     /// Saves `change` to `id`'s shortcut, or says why it can't.
     static func commit(_ change: ShortcutEditing.Change, for id: String) -> String? {
+        // Checked against the file as it is now, not as last read.
+        ConfigStore.shared.reload()
         let text = TerminalPreferences.current.shortcuts
         let change = ShortcutEditing.normalized(change, for: id)
         if case .reset = change, !ShortcutEditing.isOverridden(id, in: text) { return nil }

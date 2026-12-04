@@ -34,7 +34,9 @@ extension Workspace {
             for tab in project.tabs {
                 let status = status(for: tab, now: now)
                 guard Self.boardStatuses.contains(status) else { continue }
-                if status == .working, urgentSession(tab, now: now)?.agentState == nil { continue }
+                if status == .working, !tab.root.panes.contains(where: { pane in
+                    self.status(pane: pane, now: now) == .working && (sessions[pane]?.agentState != nil || agent(pane: pane) != nil)
+                }) { continue }
                 buckets[status, default: []].append(BoardEntry(tab: tab, folder: project.name))
             }
         }
@@ -47,7 +49,11 @@ extension Workspace {
     /// otherwise since its last output (a bell, a finished command).
     func attentionSince(_ tab: Tab) -> Date? {
         // From the pane that gives the tab its status, so activity elsewhere doesn't reset it.
-        if let ms = urgentSession(tab)?.agentStateMs { return Date(timeIntervalSince1970: Double(ms) / 1000) }
+        if let urgent = urgentSession(tab) {
+            // ternd sends 0 for a pane that never reported.
+            let ms = urgent.agentState != nil ? (urgent.agentStateMs ?? 0) : 0
+            return Date(timeIntervalSince1970: Double(ms > 0 ? ms : urgent.lastOutputMs) / 1000)
+        }
         return stateSince(tab) ?? lastActivity(tab)
     }
 }
