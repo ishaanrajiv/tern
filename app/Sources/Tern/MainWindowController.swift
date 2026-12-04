@@ -550,17 +550,16 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         closeFolderPicker()
         guard let contentView = window?.contentView else { return }
         var items = commands.filter(\.inPalette).map { c in
-            PaletteItem(title: c.title, subtitle: "", shortcut: c.shortcutLabel, symbol: c.symbol, action: c.action)
+            PaletteItem(title: c.title, subtitle: "", shortcut: c.shortcutLabel, symbol: c.symbol, action: c.action,
+                        commandID: ShortcutRegistry.spec(c.id) == nil ? nil : c.id)
         }
         let tabs = workspace.allTabs
         let sessions = paletteSessions?() ?? tabs.map { tab in
             let s = workspace.sessions[tab.focusedPane]
-            let title = workspace.title(for: tab)
             let folder = workspace.project(containing: tab.id)?.name
             let where_ = [folder, workspace.strayCwd(tab), s?.branch].compactMap { $0 }.joined(separator: " · ")
-            return PaletteItem(
-                title: title, subtitle: where_,
-                shortcut: "",
+            return PaletteItem.session(
+                tab, in: workspace, subtitle: where_,
                 symbol: Workspace.agents.contains(s?.process ?? "") ? "sparkles" : "terminal",
                 action: { [weak self] in self?.workspace.select(tab.id) })
         }

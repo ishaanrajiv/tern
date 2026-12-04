@@ -43,7 +43,8 @@ Mac-native, and sessions survive quitting the app.
   So can any program that speaks the [OSC 7501](https://www.superlogical.com/rex/docs/build/program-status)
   program status protocol, such as a build or deploy script: it gets a rounded-square glyph, its
   progress as a ring, and its message in the header. ⌘J jumps across windows to the next tab that
-  needs you, and the Dock badge counts the waiting ones. Notifications need macOS's permission,
+  needs you, and the Dock badge counts the waiting ones; the palette's session search shows what
+  each waiting or failed agent said. Notifications need macOS's permission,
   which it asks for once: a request that goes unanswered counts as a no, and macOS doesn't ask
   again. Settings → Agents then offers to open System Settings → Notifications, where you can turn
   them on for tern.
@@ -163,9 +164,11 @@ Try Again. tern never refreshes that token.
 <!-- keys:end -->
 
 tern's shortcuts take priority over terminal bindings. All of them use ⌘ (⌃⇥ aside), so ⌃ and ⌥
-keys always reach the terminal and the agent in it. To rebind one, add a line such as
-`New Tab = cmd+shift+y` (or `= none`) under Settings → Terminal → App shortcuts. tern ignores an
-override that clashes with another command or with a macOS shortcut. Ghostty key bindings go under
+keys always reach the terminal and the agent in it. To rebind one, press ⌘↩ on a command in the
+palette, or hover its row in the ⌘/ sheet and choose Change…, then press the new keys: Esc cancels
+and ⌫ removes the shortcut. Or add a line such as `New Tab = cmd+shift+y` (or `= none`) under
+Settings → Terminal → App shortcuts. tern refuses a shortcut that clashes with another command or
+with a macOS shortcut, and ignores such a line in the settings. Ghostty key bindings go under
 Terminal bindings.
 Multiline pastes without bracketed paste, and clipboard access through escape codes, ask first.
 
