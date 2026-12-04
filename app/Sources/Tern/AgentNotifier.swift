@@ -49,7 +49,8 @@ final class NotificationPermission {
 }
 
 /// Tells you when an agent needs you or finishes while you're looking elsewhere:
-/// a notification, a Dock badge with how many are waiting, and a Dock bounce.
+/// a notification, a Dock badge with how many are waiting, and a Dock bounce. A muted tab
+/// does none of these; the sidebar still shows its state.
 final class AgentNotifier: NSObject, UNUserNotificationCenterDelegate {
     private var workspaces: [Workspace] = []
     var activate: ((String) -> Void)?
@@ -63,7 +64,7 @@ final class AgentNotifier: NSObject, UNUserNotificationCenterDelegate {
     func register(_ workspace: Workspace) {
         workspaces.append(workspace)
         workspace.onCommandEvent = { [weak self, weak workspace] tab, info in
-            guard let self, let workspace, !workspace.isVisible(tab), (info.durationMs ?? 0) >= 10_000,
+            guard let self, let workspace, Self.alerts(for: tab, in: workspace), (info.durationMs ?? 0) >= 10_000,
                   Prefs.defaults.bool(forKey: Prefs.notifyCommandDone) else { return }
             NSApp.requestUserAttention(.informationalRequest)
             self.post(tab: tab, title: workspace.title(for: tab) + " finished", body: CommandOutcome(exitCode: info.exitCode, durationMs: info.durationMs)?.text ?? "Stopped", sound: false)
@@ -81,7 +82,7 @@ final class AgentNotifier: NSObject, UNUserNotificationCenterDelegate {
 
     private func agentChanged(tab: Tab, info: SessionInfo, workspace: Workspace) {
         updateBadge()
-        guard !workspace.isVisible(tab) else { return }
+        guard Self.alerts(for: tab, in: workspace) else { return }
         let defaults = Prefs.defaults
         let title = workspace.title(for: tab)
         let agent = info.agent.map(agentName) ?? info.program ?? "Agent"
@@ -100,6 +101,12 @@ final class AgentNotifier: NSObject, UNUserNotificationCenterDelegate {
         default:
             break
         }
+    }
+
+    /// Whether a change in this tab may notify, sound or bounce the Dock: not while you're
+    /// looking at it, and never once it's muted. Read from the workspace, which has the latest mute.
+    static func alerts(for tab: Tab, in workspace: Workspace) -> Bool {
+        !workspace.isVisible(tab) && !workspace.isMuted(tab.id)
     }
 
     /// Dock badge: how many sessions are waiting on you.
