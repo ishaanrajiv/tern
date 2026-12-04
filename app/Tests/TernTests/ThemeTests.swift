@@ -65,14 +65,14 @@ final class ThemeTests: XCTestCase {
 
     func testSettingsCoverEveryConfigKey() {
         let shown = Set(SettingsIndex.all.compactMap(\.key))
-        let keys = ConfigStore.settings.map(\.key) + TerminalPreferences.configKeys + ["notify-ntfy", "away-after"]
+        let keys = ConfigStore.settings.map(\.key) + TerminalPreferences.configKeys + ["notify-ntfy", "notify-events", "away-after"]
         for key in keys { XCTAssertTrue(shown.contains(key), "Settings has no row for \(key)") }
         XCTAssertEqual(SettingsIndex.all.count, Set(SettingsIndex.all.map(\.id)).count, "row ids are unique")
     }
 
     func testSearchFindsByTitleKeyAndSection() {
         XCTAssertEqual(Set(SettingsIndex.search("notif").map(\.id)),
-                       ["notify-command-done", "notify-needs-you", "notify-done", "notify-ntfy"])
+                       ["notify-command-done", "notify-needs-you", "notify-failed", "notify-done", "notify-events", "notify-ntfy"])
         XCTAssertEqual(SettingsIndex.search("away-after").map(\.id), ["away-after"])
         XCTAssertTrue(SettingsIndex.search("terminal cursor").map(\.id).contains("cursor-style"))
         XCTAssertTrue(SettingsIndex.search("  ").isEmpty)

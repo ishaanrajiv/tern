@@ -76,6 +76,8 @@ struct QuickSetting: Identifiable {
                                           set: { option in terminal { $0.option = option } })),
             QuickSetting(section: "Agents", title: "Notify when an agent needs you", symbol: "bell.badge",
                          control: toggle(Prefs.notifyNeedsYou)),
+            QuickSetting(section: "Agents", title: "Notify when an agent fails", symbol: "exclamationmark.triangle",
+                         control: toggle(Prefs.notifyFailed)),
             QuickSetting(section: "Agents", title: "Notify when an agent finishes", symbol: "bell",
                          control: toggle(Prefs.notifyDone)),
             QuickSetting(section: "Agents", title: "Resume agents after a reboot", symbol: "arrow.clockwise",

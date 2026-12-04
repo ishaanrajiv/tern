@@ -11,6 +11,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     private var paletteHost: NSView?
     private var pickerHost: NSView?
     private var picker: FolderPickerModel?
+    private var welcomeHost: NSView?
+    private var welcome: WelcomeModel?
     private var emptyState: NSView?
     private var emptyHost: NSHostingView<EmptyState>?
     private var contentView: NSView?
@@ -44,12 +46,14 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     var onSync: (() -> Void)?
 
     private let updates: UpdateCenter
+    private let hooks: AgentHooks
     private let ternBinary: String
 
     init(workspace: Workspace, ternBinary: String, hooks: AgentHooks, usage: AgentUsage, updates: UpdateCenter, windowID: String = "main", restoredFrame: NSRect? = nil) {
         self.windowID = windowID
         self.workspace = workspace
         self.updates = updates
+        self.hooks = hooks
         self.ternBinary = ternBinary
         self.terminalArea = TerminalArea(workspace: workspace, ternBinary: ternBinary)
 
@@ -178,6 +182,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
                 self.modifiersChanged(event.modifierFlags.intersection(.deviceIndependentFlagsMask))
                 return event
             }
+            if self.welcomeKey(event) { return nil }
             // Any key press means the user knows what they want; the hints go.
             self.setHints(nil)
             return event
@@ -258,7 +263,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         let focusChanged = focusKey != lastFocusKey || (wasRenaming && !renaming)
         lastFocusKey = focusKey
         wasRenaming = renaming
-        terminalArea.refresh(focus: focusChanged && paletteHost == nil && pickerHost == nil)
+        terminalArea.refresh(focus: focusChanged && paletteHost == nil && pickerHost == nil && welcomeHost == nil)
 
         if let tab {
             window?.title = workspace.title(for: tab)
@@ -376,6 +381,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             },
             Command("app.settings") { [weak self] in self?.onOpenSettings?() },
             Command("settings.quick") { [weak self] in self?.showQuickSettings() },
+            Command("app.welcome") { [weak self] in self?.showWelcome() },
             Command("help.shortcuts") { [weak self] in
                 self?.showWorkflow(title: "Keyboard Shortcuts", view: ShortcutSheet { [weak self] in self?.workflowWindow?.close() })
             },
@@ -548,6 +554,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             return
         }
         closeFolderPicker()
+        removeWelcome()
         guard let contentView = window?.contentView else { return }
         var items = commands.filter(\.inPalette).map { c in
             PaletteItem(title: c.title, subtitle: "", shortcut: c.shortcutLabel, symbol: c.symbol, action: c.action)
@@ -596,6 +603,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     func showFolderPicker() {
         guard pickerHost == nil, let contentView = window?.contentView else { return }
         if paletteHost != nil { closePalette() }
+        removeWelcome()
         let model = FolderPickerModel(workspace: workspace)
         model.onDismiss = { [weak self] in self?.closeFolderPicker() }
         model.onOpen = { [weak self] path, worktree in
@@ -623,6 +631,50 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         picker = nil
         lastFocusKey = ""
         sync()
+    }
+
+    // MARK: Welcome
+
+    /// The Welcome, over the content as the picker is. Closing it opens the picker when the
+    /// window has no tabs yet, as launch would have.
+    func showWelcome() {
+        guard welcomeHost == nil, let contentView = window?.contentView else { return }
+        if paletteHost != nil { closePalette() }
+        closeFolderPicker()
+        let model = WelcomeModel()
+        model.onClose = { [weak self] in
+            guard let self else { return }
+            self.removeWelcome()
+            if self.workspace.allTabs.isEmpty { self.showFolderPicker() }
+        }
+        let host = NSHostingView(rootView: WelcomeView(model: model, hooks: hooks, updates: updates))
+        window?.makeFirstResponder(nil)
+        host.frame = contentView.bounds
+        host.autoresizingMask = [.width, .height]
+        contentView.addSubview(host)
+        welcomeHost = host
+        welcome = model
+    }
+
+    private func removeWelcome() {
+        guard let host = welcomeHost else { return }
+        Motion.animate(0.12, { host.animator().alphaValue = 0 }) { host.removeFromSuperview() }
+        welcomeHost = nil
+        welcome = nil
+        lastFocusKey = ""
+        sync()
+    }
+
+    /// ↩ continues and Esc closes while the Welcome is up; it has no field to take them.
+    private func welcomeKey(_ event: NSEvent) -> Bool {
+        guard let welcome, event.type == .keyDown, event.window === window,
+              event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
+        switch event.keyCode {
+        case 36, 76: welcome.next()
+        case 53: welcome.close()
+        default: return false
+        }
+        return true
     }
 
     // MARK: Actions

@@ -126,6 +126,7 @@ final class ConfigStore {
         ConfigSetting(key: "tab-worktrees", pref: Prefs.worktrees, kind: .flag),
         ConfigSetting(key: "notify-needs-you", pref: Prefs.notifyNeedsYou, kind: .flag),
         ConfigSetting(key: "notify-done", pref: Prefs.notifyDone, kind: .flag),
+        ConfigSetting(key: "notify-failed", pref: Prefs.notifyFailed, kind: .flag),
         ConfigSetting(key: "notify-command-done", pref: Prefs.notifyCommandDone, kind: .flag),
         ConfigSetting(key: "resume-agents", pref: Prefs.resumeAgents, kind: .flag),
         ConfigSetting(key: "claude-account-usage", pref: Prefs.claudeAccountUsage, kind: .flag),
@@ -172,6 +173,7 @@ final class ConfigStore {
     func start() {
         migrate()
         reload(force: true)
+        migrateNotifyFailed()
         started = true
         observers = [
             NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: defaults, queue: .main) { [weak self] _ in
@@ -330,6 +332,22 @@ final class ConfigStore {
         }
     }
 
+    private var notifyFailedKey: String { "notifyFailedMigrated:" + url.path }
+
+    /// Once per config path: `notify-failed` is newer than `notify-done`, which used to cover
+    /// failures too. Someone who turned that off keeps failures quiet as well.
+    func migrateNotifyFailed() {
+        guard !defaults.bool(forKey: notifyFailedKey) else { return }
+        do {
+            if !config.has("notify-failed"), !defaults.bool(forKey: Prefs.notifyDone) {
+                try write { $0.set("notify-failed", ["false"]) }
+            }
+            defaults.set(true, forKey: notifyFailedKey)
+        } catch {
+            NSLog("tern config: couldn't add notify-failed to %@: %@", url.path, error.localizedDescription)
+        }
+    }
+
     // MARK: Files
 
     /// Atomically, readable only by you: the file can hold an ntfy topic or a hook command.
@@ -376,6 +394,39 @@ final class ConfigStore {
             NSWorkspace.shared.open([target], withApplicationAt: editor, configuration: NSWorkspace.OpenConfiguration())
         } else {
             NSWorkspace.shared.open(target)
+        }
+    }
+}
+
+/// `notify-events`, which ternd reads: the events it pushes to your phone while you're away, as a
+/// comma list. Without the key it pushes needs-you, done and failed. An empty value would clear
+/// the key back to that default, so turning every one off writes `none`.
+nonisolated enum NotifyEvents {
+    static let key = "notify-events"
+    static let defaults = ["needs-you", "done", "failed"]
+
+    /// The events listed, or the defaults when the key isn't given.
+    static func parse(_ value: String?) -> [String] {
+        guard let value else { return defaults }
+        return value.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && $0 != "none" }
+    }
+
+    static func contains(_ event: String, in file: ConfigText) -> Bool {
+        parse(file.all(key).last).contains(event)
+    }
+
+    /// Turns `event` on or off, keeping the other events listed (`command-failed`, say). The
+    /// defaults alone remove the key.
+    static func set(_ event: String, _ on: Bool, in file: inout ConfigText) {
+        var events = parse(file.all(key).last).filter { $0 != event }
+        if on { events.append(event) }
+        let ours = defaults.filter(events.contains)
+        let others = events.filter { !defaults.contains($0) }
+        let next = ours + others
+        if Set(next) == Set(defaults) && next.count == defaults.count {
+            file.set(key, [])
+        } else {
+            file.set(key, [next.isEmpty ? "none" : next.joined(separator: ", ")])
         }
     }
 }

@@ -1,15 +1,17 @@
 import AppKit
 import UserNotifications
 
-/// Whether macOS lets tern post notifications. It asks only while macOS hasn't decided: a prompt
-/// that goes unanswered is recorded as denied, and macOS never asks again, so Settings offers the
-/// way to System Settings instead.
+/// Whether macOS lets tern post notifications. tern asks only when you click Turn On (in the
+/// Welcome or Settings → Agents), and only while macOS hasn't decided: a prompt that goes
+/// unanswered is recorded as denied, and macOS never asks again, so Settings offers the way to
+/// System Settings instead.
 @Observable
 final class NotificationPermission {
     static let shared = NotificationPermission()
     private(set) var authorized = false
     private(set) var denied = false
-    @ObservationIgnored private var asked = false
+    /// macOS hasn't asked yet.
+    private(set) var notAsked = false
     @ObservationIgnored private var observer: Any?
 
     private init() {
@@ -19,6 +21,7 @@ final class NotificationPermission {
         }
     }
 
+    /// Reads what macOS decided, without asking.
     func refresh() {
         // Answered on a background queue.
         UNUserNotificationCenter.current().getNotificationSettings { @Sendable [weak self] settings in
@@ -30,8 +33,11 @@ final class NotificationPermission {
     private func update(_ status: UNAuthorizationStatus) {
         authorized = status == .authorized || status == .provisional
         denied = status == .denied
-        guard status == .notDetermined, !asked else { return }
-        asked = true
+        notAsked = status == .notDetermined
+    }
+
+    /// Asks macOS, for a click on Turn On.
+    func request() {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { @Sendable [weak self] granted, error in
             if let error { NSLog("tern: notification authorization failed: %@", String(describing: error)) }
             NSLog("tern: notifications authorized: %@", granted ? "yes" : "no")
@@ -95,7 +101,7 @@ final class AgentNotifier: NSObject, UNUserNotificationCenterDelegate {
             post(tab: tab, title: "\(title) is done", body: info.agentMessage ?? "\(agent) finished its turn.", sound: false)
         case "failed":
             NSApp.requestUserAttention(.informationalRequest)
-            guard defaults.bool(forKey: Prefs.notifyDone) else { return }
+            guard defaults.bool(forKey: Prefs.notifyFailed) else { return }
             post(tab: tab, title: "\(title) failed", body: info.agentMessage ?? "\(agent) stopped with an error.", sound: false)
         default:
             break

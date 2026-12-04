@@ -11,6 +11,9 @@ Mac-native, and sessions survive quitting the app.
 
 ## Features
 
+- **Welcome.** The first launch opens a short Welcome over the window: pick a theme, set up Claude
+  Code and Codex hooks, turn on notifications, and see three keys worth knowing. Nothing is
+  installed or asked for until you click. Help → Welcome to tern opens it again.
 - **Folders and tabs.** The sidebar groups tabs by folder. ⌘N opens the folder picker (open
   folders, recent ones, [zoxide](https://github.com/ajeetdsouza/zoxide) history, and git repos
   under `~/dev`). ⌘T opens a tab in the current folder, ⌥⌘T opens one in a new git worktree.
@@ -44,9 +47,9 @@ Mac-native, and sessions survive quitting the app.
   program status protocol, such as a build or deploy script: it gets a rounded-square glyph, its
   progress as a ring, and its message in the header. ⌘J jumps across windows to the next tab that
   needs you, and the Dock badge counts the waiting ones. Notifications need macOS's permission,
-  which it asks for once: a request that goes unanswered counts as a no, and macOS doesn't ask
-  again. Settings → Agents then offers to open System Settings → Notifications, where you can turn
-  them on for tern.
+  which tern requests only when you click Turn On in the Welcome or Settings → Agents. macOS asks
+  once: a request that goes unanswered counts as a no, and macOS doesn't ask again. Settings →
+  Agents then offers to open System Settings → Notifications, where you can turn them on for tern.
 - **Usage limits.** The foot of the sidebar shows each agent's 5-hour and weekly limits.
 - **Persistent sessions.** A daemon owns the shells, so quitting tern leaves them running. After a
   reboot or daemon restart, panes come back with their old screens and agent conversations resume.
@@ -106,12 +109,21 @@ Mac-native, and sessions survive quitting the app.
 | Grey | Idle |
 | Faint | Dormant, or waiting to be reopened after a restart |
 
-For accurate states, open Settings (⌘,) and click **Set Up** for Claude Code and Codex. This adds
+For accurate states, click **Set Up** for Claude Code and Codex in the Welcome or in Settings (⌘,) →
+Agents. This adds
 a `tern hook` command to `~/.claude/settings.json` and `~/.codex/hooks.json`, and a `tern` skill
 in each agent's `skills/tern/` that teaches it the [pane commands](#driving-panes-from-an-agent-or-script).
 **Remove** takes them out again without touching your other settings, and a skill of your own by
 that name is left alone. In Codex, run `/hooks` once to trust them. Without
 hooks, tern guesses each agent's state from its output.
+
+Settings → Agents sets what you're told about in one table. Its rows are Needs you, Failed and
+Done, each led by its sidebar glyph. The Banner column turns macOS notifications on or off for
+each (`notify-needs-you`, `notify-failed`, `notify-done`), only for sessions you aren't looking
+at. The Phone column picks what ternd pushes while you're away (`notify-events`, see
+[below](#notifications-while-youre-away)) once you've given it an ntfy topic. `notify-failed` is
+newer than `notify-done`, which used to cover failures too: if you had turned `notify-done` off,
+tern adds `notify-failed = false` once, so failures stay quiet as well.
 
 Codex usage limits come from its session logs. Claude Code limits come from its status line, and
 optionally (Settings → Agents, off by default) from Anthropic's API using the sign-in Claude Code
@@ -318,6 +330,7 @@ global-hotkey = true
 tab-worktrees = false
 notify-needs-you = true
 notify-done = true
+notify-failed = true
 notify-command-done = true
 resume-agents = true
 claude-account-usage = false
@@ -382,7 +395,8 @@ notify-events = needs-you, done, failed
 away-after = 120
 ```
 
-Settings → Agents sets the topic and the away time too. Only a title is sent, like "Claude Code needs you · api", never what the agent asked or a
+Settings → Agents sets the topic and the away time too, and its Phone column edits
+`notify-events`; with every event turned off there it writes `notify-events = none`. Only a title is sent, like "Claude Code needs you · api", never what the agent asked or a
 command line. Install the ntfy app and subscribe to the same topic. `on-<event>` commands also get
 `TERN_AWAY=1` while you're away, for any other service.
 
