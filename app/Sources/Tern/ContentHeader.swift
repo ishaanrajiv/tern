@@ -39,8 +39,8 @@ struct ContentHeader: View {
                     }
                     Spacer(minLength: 12)
                     // Only what needs saying: an agent or a reporting program at work, waiting or
-                    // failed, with how long. An idle shell says nothing; the sidebar already shows
-                    // every tab's age. A failure stays here until you type in its pane.
+                    // failed, with how long. An idle shell says nothing; the sidebar shows the age
+                    // of what wants you. A failure stays here until you type in its pane.
                     let failing = tab.root.panes.lazy.compactMap { workspace.sessions[$0] }.first { $0.agentState == "failed" }
                     let reported = workspace.status(for: tab, now: context.date)
                     let status = reported != .needsYou && failing != nil ? SessionStatus.failed : reported
@@ -105,8 +105,8 @@ private struct ChipLabelStyle: LabelStyle {
     }
 }
 
-/// What a blocked program needs, as the header names it before its message.
-private func blockKindLabel(_ kind: String?) -> String? {
+/// What a blocked program needs, as the header and the Status Board name it before its message.
+func blockKindLabel(_ kind: String?) -> String? {
     switch kind {
     case "permission": "Permission"
     case "question": "Question"

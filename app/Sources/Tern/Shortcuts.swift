@@ -181,8 +181,8 @@ enum ShortcutRegistry {
         spec("pane.splitRight", "Split Right", .panes, "File", KeyBinding("d", cmd)),
         spec("pane.splitDown", "Split Down", .panes, "File", KeyBinding("d", shiftCmd)),
         spec("tab.rename", "Rename Tab…", .tabs, "File", KeyBinding("r", cmd)),
-        spec("tab.markUnread", "Mark as Unread", .tabs, "File", KeyBinding("u", optCmd), reserved: true),
-        spec("tab.mute", "Mute Tab", .tabs, "File", reserved: true),
+        spec("tab.markUnread", "Mark as Unread", .tabs, "File", KeyBinding("u", optCmd)),
+        spec("tab.mute", "Mute Tab", .tabs, "File"),
         spec("pane.close", "Close Pane", .panes, "File", KeyBinding("w", cmd)),
         spec("tab.close", "Close Tab", .tabs, "File", KeyBinding("w", shiftCmd)),
         spec("folder.close", "Close Folder", .folders, "File", KeyBinding("w", optCmd)),
@@ -208,7 +208,7 @@ enum ShortcutRegistry {
         spec("palette.toggle", "Command Palette", .app, "View", KeyBinding("p", shiftCmd), inPalette: false),
         spec("view.sidebar", "Toggle Sidebar", .view, "View", KeyBinding("s", ctrlCmd), KeyBinding("\\", cmd)),
         // ⌘J and ⇧⌘J go to the next tab that needs you; ⌥ shows them all at once.
-        spec("view.statusBoard", "Status Board", .view, "View", KeyBinding("j", optCmd), reserved: true),
+        spec("view.statusBoard", "Status Board", .view, "View", KeyBinding("j", optCmd)),
         spec("pane.swapPrevious", "Swap Pane with Previous", .panes, "View", KeyBinding("[", ctrlCmd)),
         spec("pane.swapNext", "Swap Pane with Next", .panes, "View", KeyBinding("]", ctrlCmd)),
         spec("pane.toNewTab", "Move Pane to New Tab", .panes, "View"),
@@ -400,6 +400,8 @@ enum ShortcutRegistry {
     static let docRows: [(action: String, ids: [String])] = [
         ("Command palette and session search across windows", ["palette.toggle"]),
         ("Next / previous tab needing attention", ["attention.next", "attention.previous"]),
+        ("Status Board: every tab that wants attention", ["view.statusBoard"]),
+        ("Mark the tab as unread", ["tab.markUnread"]),
         ("Open a folder / new window", ["folder.open", "window.new"]),
         ("Browse for a folder in Finder", ["folder.browse"]),
         ("Connect over SSH", ["remote.ssh"]),

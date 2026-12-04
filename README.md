@@ -47,6 +47,17 @@ Mac-native, and sessions survive quitting the app.
   which it asks for once: a request that goes unanswered counts as a no, and macOS doesn't ask
   again. Settings → Agents then offers to open System Settings → Notifications, where you can turn
   them on for tern.
+- **Status Board.** ⌥⌘J, or the toolbar button beside Open Folder, puts every tab that wants
+  attention in the sidebar in place of the folders, across the window's folders: needs you,
+  failed, working (agents and programs that report their status) and done, most urgent first. Each card shows the tab, its folder, how long it
+  has been that way and, when it's blocked, what it's asking. Click one to show it; the board
+  stays open until you switch back with ⌥⌘J or the folder button at its top. The toolbar button
+  has an amber dot while a tab that isn't muted needs you.
+- **Mute and Mark as Unread.** File → Mute Tab (also in a tab's context menu) silences one tab:
+  no notifications, sound or Dock bounce, and it leaves the Dock badge count. Its row keeps its
+  status, with a small bell-slash, and ⌘J still stops at it. ternd's phone pushes aren't muted.
+  Mark as Unread (⌥⌘U) makes a tab read as done and unread until you next show it, so ⌘J and
+  the Status Board come back to it.
 - **Usage limits.** The foot of the sidebar shows each agent's 5-hour and weekly limits.
 - **Persistent sessions.** A daemon owns the shells, so quitting tern leaves them running. After a
   reboot or daemon restart, panes come back with their old screens and agent conversations resume.
@@ -101,11 +112,14 @@ Mac-native, and sessions survive quitting the app.
 | Glyph | Meaning |
 |---|---|
 | Amber, bold name, tinted row | Needs you: a permission prompt or a question |
-| Blue | Working |
+| Neutral ink, with a spinner | Working |
 | Red, bold name | Failed, and you haven't looked yet (reported over OSC 7501) |
 | Text-coloured, bold name | Done, and you haven't looked yet |
 | Grey | Idle |
 | Faint | Dormant, or waiting to be reopened after a restart |
+
+A row shows its age only when it wants you: how long it has needed you, failed, or sat done and
+unread.
 
 For accurate states, open Settings (⌘,) and click **Set Up** for Claude Code and Codex. This adds
 a `tern hook` command to `~/.claude/settings.json` and `~/.codex/hooks.json`, and a `tern` skill
@@ -129,6 +143,8 @@ Try Again. tern never refreshes that token.
 |---|---|
 | ⇧⌘P | Command palette and session search across windows |
 | ⌘J / ⇧⌘J | Next / previous tab needing attention |
+| ⌥⌘J | Status Board: every tab that wants attention |
+| ⌥⌘U | Mark the tab as unread |
 | ⌘N / ⇧⌘N | Open a folder / new window |
 | ⌘O | Browse for a folder in Finder |
 | ⇧⌘K | Connect over SSH |
