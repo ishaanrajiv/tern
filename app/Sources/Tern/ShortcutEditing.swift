@@ -103,6 +103,8 @@ enum ShortcutEditing {
         let arrows = [Key.left, Key.right, Key.up, Key.down]
         if (0xF700...0xF8FF).contains(scalar.value), !arrows.contains(key) { return nil }
         if scalar.properties.generalCategory == .control, !["\r", "\t", "\u{1b}"].contains(key) { return nil }
+        // Caps Lock can make a letter uppercase without ⇧, which would read as ⇧ here.
+        if !modifiers.contains(.shift), key.first?.isLetter == true { key = key.lowercased() }
         let binding = KeyBinding(key, modifiers)
         guard (try? KeyBinding(parsing: binding.config)) == binding else { return nil }
         return binding

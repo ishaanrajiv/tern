@@ -81,7 +81,7 @@ struct CommandPaletteView: View {
     /// Bumped on every change, so rows re-read values kept outside SwiftUI.
     @State private var revision = 0
     @State private var appeared = false
-    /// The command whose shortcut is being recorded, under its row.
+    /// The command whose shortcut is being recorded, below the list.
     @State private var recording: String?
     @FocusState private var focused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -163,6 +163,16 @@ struct CommandPaletteView: View {
                     .onChange(of: selection) { _, i in proxy.scrollTo(rowID(i)) }
                 }
 
+                // Below the list rather than in it, so it's always in view and always built.
+                if let id = recording {
+                    ShortcutRecorder(id: id, hints: false) {
+                        recording = nil
+                        // The row reads its new key.
+                        revision += 1
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
+                }
                 Rectangle().fill(Palette.border).frame(height: 1)
                 footer
             }
@@ -249,15 +259,6 @@ struct CommandPaletteView: View {
                         selection = i
                         submit()
                     }
-                if let id = item.commandID, recording == id, i == selection {
-                    ShortcutRecorder(id: id, hints: false) {
-                        recording = nil
-                        // The row reads its new key.
-                        revision += 1
-                    }
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 4)
-                }
             }
         case .settings:
             let list = settingResults

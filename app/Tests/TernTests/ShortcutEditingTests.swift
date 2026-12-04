@@ -107,6 +107,7 @@ final class ShortcutEditingTests: XCTestCase {
     func testKeyPressesBecomeBindings() {
         XCTAssertEqual(E.binding(characters: "D", modifiers: [.shift, .command]), KeyBinding("d", [.shift, .command]))
         XCTAssertEqual(E.binding(characters: "}", modifiers: [.shift, .command]), KeyBinding("]", [.shift, .command]))
+        XCTAssertEqual(E.binding(characters: "D", modifiers: [.command, .capsLock]), KeyBinding("d", .command))
         XCTAssertEqual(E.binding(characters: "\u{3}", modifiers: .command), KeyBinding("\r", .command))
         XCTAssertEqual(E.binding(characters: "\u{19}", modifiers: .control), KeyBinding("\t", [.control, .shift]))
         XCTAssertEqual(E.binding(characters: Key.up, modifiers: [.command, .numericPad, .function]), KeyBinding(Key.up, .command))
